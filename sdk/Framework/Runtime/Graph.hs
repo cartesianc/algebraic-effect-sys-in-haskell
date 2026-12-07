@@ -484,7 +484,7 @@ publicationTicket graph = readTVarIO (runtimeVersion graph)
 -- 且不是所有执行中的线程都在等待，就挂起到下一次变化再重查（返回 True）。没有这样的分支，或所有线程都在等待
 -- （互相等待对方将来的生产），返回 False，读取方按缺值报错。
 awaitPublication :: RuntimeGraph environment cause -> Place -> [Slot] -> Int -> IO Bool
-awaitPublication graph place sources ticket = do
+awaitPublication graph place sources ticket = mask $ \restore -> do
   decision <- atomically $ do
     version <- readTVar (runtimeVersion graph)
     possible <- publishable
@@ -496,7 +496,7 @@ awaitPublication graph place sources ticket = do
   case decision of
     Just answer -> pure answer
     Nothing -> do
-      atomically (do
+      restore (atomically $ do
           version <- readTVar (runtimeVersion graph)
           possible <- publishable
           waiting <- suspended
@@ -535,7 +535,7 @@ finishStatic graph (StaticRun result waiters) outcome = atomically $ do
 -- 别的调用正在运行同一来源：等它结束。等待期间计为挂起，所有线程都挂起时其中等待 require 的一方会按缺值放弃，
 -- 运行方因此失败并填入结果，这里不会永远阻塞。运行方抛出的原生异常在这里原样重抛。
 awaitStatic :: RuntimeGraph environment cause -> StaticRun cause -> IO (Maybe (Failure cause))
-awaitStatic graph (StaticRun result waiters) = do
+awaitStatic graph (StaticRun result waiters) = mask $ \restore -> do
   ready <- atomically $ readTVar result >>= \found -> case found of
     Just outcome -> pure (Just outcome)
     Nothing -> do
@@ -544,7 +544,7 @@ awaitStatic graph (StaticRun result waiters) = do
       pure Nothing
   outcome <- case ready of
     Just outcome -> pure outcome
-    Nothing -> atomically (readTVar result >>= maybe retry pure) `onException` atomically (do
+    Nothing -> restore (atomically (readTVar result >>= maybe retry pure)) `onException` atomically (do
       found <- readTVar result
       when (isNothing found) $ do
         modifyTVar' waiters (subtract 1)

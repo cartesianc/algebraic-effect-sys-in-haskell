@@ -3,7 +3,7 @@
 
 -- 执行 gen 写出的闭包：workflow 逐层执行，资产发布后按回调表同步回调，lifelong 的位置运行它的 Stream 来源。
 -- 这里不遍历原型编排，也不判断值将来会不会来；原型只提供执行帧需要的节点表与 scope 回收的静态事实。
--- 唯一的并发是 AST 里显式写出的 parallel。整次运行受监督：第一个失败或原生异常取消全部任务并以它结束。
+-- 有限 parallel 等待全部分支。AST 含 lifelong 时，第一个失败或原生异常取消全部任务并结束运行。
 -- 退出先取消并等待 AST 子任务，再撤销根帧并回收不可达实例。
 module Framework.Runtime.Execution (runCompiled, compiledTargets) where
 
@@ -33,7 +33,7 @@ import Framework.Language.AST (AST)
 import Control.Concurrent (MVar, ThreadId, forkIOWithUnmask, killThread, newEmptyMVar, putMVar, readMVar, tryPutMVar)
 import Control.Concurrent.MVar (newMVar, modifyMVar)
 import Control.Exception
-  (SomeAsyncException, SomeException, finally, fromException, mask, throwIO, try, uninterruptibleMask_)
+  (SomeAsyncException, SomeException, bracket, finally, fromException, mask, throwIO, try, uninterruptibleMask_)
 import Control.Monad (filterM, forM, forM_, void, when)
 import Control.Monad.Except (ExceptT(..), runExceptT)
 import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
@@ -164,10 +164,14 @@ runCompiled prototype tree compiled = do
   statics <- newMVar Map.empty
   settled <- newEmptyMVar
   let settle = void . tryPutMVar settled
-      machine = Machine index store (compiledTables index compiled) ended delivered detached
+      tables = compiledTables index compiled
+      machine = Machine index store tables ended delivered detached
         (IntMap.fromListWith (flip (++))
           [(slotNumber asset, [(scope, respond machine response)]) | Reaction asset scope response <- compiledReactions compiled])
-      root = Run (runtimeRootFrame store) (settle . Left) [] rootPlace Tracked
+      -- 每个 lifelong 在 tableDriveAssets 都有一项，包括只订阅事件的作用域。
+      -- 有限并行按声明顺序汇总；含 lifelong 时，失败必须能唤停持续执行的兄弟。
+      reportFailure = if Map.null (tableDriveAssets tables) then const (pure ()) else settle . Left
+      root = Run (runtimeRootFrame store) reportFailure [] rootPlace Tracked
       workflow = stage machine (compiledWorkflow compiled)
   installReactions store (reactTo machine root)
   installStatic store (staticRun machine root statics)
@@ -267,14 +271,13 @@ stage machine flow = case flow of
   Concurrent path parts ->
     let location = coordAt index path
         staged = [(slots, stage machine part) | (slots, part) <- parts]
-    in \run handoff -> managed machine run location $ ExceptT $ do
-      identities <- openBranches graph (map fst staged)
-      let within identity = run { runPlace = (runPlace run) { placeBranches = identity : placeBranches (runPlace run) } }
-      outcomes <- runParalleled
-        [ runExceptT (part (within identity) handoff) `finally` leaveBranch graph identities identity
-        | (identity, (_, part)) <- zip identities staged ]
-        `finally` rejoinBranches graph identities
-      pure (concat <$> sequence outcomes)
+    in \run handoff -> managed machine run location $ ExceptT $
+      bracket (openBranches graph (map fst staged)) (rejoinBranches graph) $ \identities -> do
+        let within identity = run { runPlace = (runPlace run) { placeBranches = identity : placeBranches (runPlace run) } }
+        outcomes <- runParalleled
+          [ runExceptT (part (within identity) handoff) `finally` leaveBranch graph identities identity
+          | (identity, (_, part)) <- zip identities staged ]
+        pure (concat <$> sequence outcomes)
   Choose path selectorPath selector candidates ->
     let location = coordAt index path
         selectorAt = coordAt index selectorPath
@@ -507,21 +510,19 @@ runSource machine run scope source (Handoff given views) = do
 staticRun :: Machine method environment cause value -> Run environment cause
           -> MVar (Map.Map NodeId (StaticRun cause)) -> Place -> Slot -> IO (Either (Failure cause) NodeId)
 staticRun machine run statics at source = case IntMap.lookup (slotNumber source) (tableStatic (machineTables machine)) of
-  Just (scope, selected) -> do
-    -- 同一根来源只运行一次：它的派生资产在同一次运行里一并发布。
+  Just (scope, selected) -> mask $ \restore -> do
+    -- 登记新来源的请求负责填入共享结果，只在执行来源时恢复取消。
     (done, fresh) <- modifyMVar statics $ \started -> case Map.lookup scope started of
       Just done -> pure (started, (done, False))
       Nothing -> do
         done <- newStaticRun
         pure (Map.insert scope done started, (done, True))
-    -- 结果原样填入，包括原生异常与取消：等待的请求方不会悬挂，也与发起者得到同一结论。
-    -- mask 保证取消落在 try 与填入之间时结果仍被填入。
     outcome <- if fresh
-      then mask $ \restore -> do
+      then do
         outcome <- try (restore (runSource machine run { runPlace = at } scope selected noHandoff))
         finishStatic graph done outcome
         either (\(exception :: SomeException) -> throwIO exception) pure outcome
-      else awaitStatic graph done
+      else restore (awaitStatic graph done)
     pure (maybe (Right scope) Left outcome)
   Nothing -> ioError (userError ("No static run for " ++ slotName source ++ "; regenerate with the SDK effect-codegen command"))
   where
