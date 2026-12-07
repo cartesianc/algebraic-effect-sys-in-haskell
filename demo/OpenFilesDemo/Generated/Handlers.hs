@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 -- 自动生成的编译副本；请修改上级 Handlers.hs 后重新生成。
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
@@ -185,7 +186,7 @@ openFileSession =
   SDK.runOnce (SDK.Slot 2 "FileSession")
   . SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "openFileSession" []
+  . SDK.atomicScope (SDK.Slot 2 "FileSession") []
   . SDK.openScope (SDK.Slot 2 "FileSession") Effects.ScopeBindingError (Just (() <$ closeFileSession))
   . SDK.enterHandler (SDK.Slot 2 "FileSession") $
     getOpenedFiles >> call @"FileSession" @"openFiles" Effects.openFiles
@@ -194,7 +195,7 @@ closeFileSession :: Effects.App [String]
 closeFileSession =
   SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeFileSession" []
+  . SDK.atomicScope (SDK.Slot 2 "FileSession") []
   . SDK.closeScope (SDK.Slot 2 "FileSession") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 2 "FileSession") $
     callClose @"FileSession" @"closeFiles" Effects.closeFiles
@@ -204,36 +205,29 @@ runHoldFiles =
   SDK.runOnce (SDK.Slot 3 "HoldFiles")
   . SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runHoldFiles" []
   . SDK.withScopeDependencies [(SDK.Slot 2 "FileSession")]
   . SDK.enterHandler (SDK.Slot 3 "HoldFiles") $
     getFileNames >> openFileSession >> call @"HoldFiles" @"holdFiles" Effects.holdFiles
 
 runInspectFiles :: Effects.App [String]
 runInspectFiles =
-  SDK.runOnce (SDK.Slot 4 "InspectFiles")
-  . SDK.withErrorPath ["FileSession"]
+  SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runInspectFiles" []
   . SDK.withScopeDependencies [(SDK.Slot 2 "FileSession")]
   . SDK.enterHandler (SDK.Slot 4 "InspectFiles") $
     runHoldFiles >> call @"InspectFiles" @"inspectFiles" Effects.inspectFiles
 
 runReleaseFiles :: Effects.App [String]
 runReleaseFiles =
-  SDK.runOnce (SDK.Slot 5 "ReleaseFiles")
-  . SDK.withErrorPath ["FileSession"]
+  SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runReleaseFiles" []
   . SDK.withScopeDependencies [(SDK.Slot 2 "FileSession")]
   . SDK.enterHandler (SDK.Slot 5 "ReleaseFiles") $
     runHoldFiles >> call @"ReleaseFiles" @"holdFiles" Effects.holdFiles
 
 runFinishInspection :: Effects.App [String]
 runFinishInspection =
-  SDK.runOnce (SDK.Slot 6 "FinishInspection")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runFinishInspection" []
+  SDK.handleFailure
   . SDK.enterHandler (SDK.Slot 6 "FinishInspection") $
     getFileNames >> call @"FinishInspection" @"finishInspection" Effects.finishInspection
 

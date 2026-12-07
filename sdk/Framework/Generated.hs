@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 {-# LANGUAGE DuplicateRecordFields #-}
 
 -- 生成代码专用入口。业务声明、Handlers 和 Workflow 只需 Framework.SDK。
@@ -8,15 +9,15 @@ module Framework.Generated
   , module Framework.Prototype
   , module Framework.Prototype.Structure
   , App, TypeRef(..), typeRef, MonadThrow, MonadCatch, MonadMask
-  , Target, targetApp, SessionSteps, receiveSteps, deriveSteps
+  , Target, targetApp, Compiled(..), Closure(..), StreamSource(..), Reaction(..), Response(..), Tracking(..)
   , failEffect, handleFailure, withErrorPath, withErrorHandlers, ErrorHandler(..)
   , readContext, readStreamContext, readStreamHistory, requestStreamContext
-  , callContext, runOnce, producingFor, chooseCase, enterHandler
+  , callContext, runOnce, unlessPerformed, producingFor, chooseCase, enterHandler
   , atomicHandle, atomicScope, emittedInput, emitToParser, endSource, endSubscription
   , openScope, closeScope, withScopeDependencies
   , ScopeHandler, newScopeHandler, Slot(..)
   , Root(..), HandlerError(..), superWith, superClosing, HookApp, runHookApp, liftHookApp, currentOperation
-  , Generic, NFData, coerce, interpreter
+  , Generic, NFData(..), coerce, interpreter
   ) where
 
 import Framework.SDK
@@ -25,10 +26,10 @@ import Framework.Runtime.Protocol
   , ContextStore(enterHandler, endSource, endSubscription, producingFor)
   , ScopeStore(openScope, closeScope, withScopeDependencies) )
 import Framework.Runtime.Context
-  ( readContext, readStreamContext, readStreamHistory, requestStreamContext, callContext, runOnce
+  ( readContext, readStreamContext, readStreamHistory, requestStreamContext, callContext, runOnce, unlessPerformed
   , chooseCase, atomicHandle, atomicScope )
 import Framework.Language.Registration (TypeRef(..), typeRef)
-import Framework.Runtime (App, Target, targetApp, SessionSteps, receiveSteps, deriveSteps)
+import Framework.Runtime (App, Target, targetApp, Compiled(..), Closure(..), StreamSource(..), Reaction(..), Response(..), Tracking(..))
 import Framework.Runtime.App
   ( emittedInput, emitToParser, superWith, superClosing, HookApp, runHookApp, liftHookApp, currentOperation )
 import Framework.Runtime.Scope (ScopeHandler, newScopeHandler)
@@ -36,7 +37,7 @@ import Framework.Prototype.Slot (Slot(..))
 import Framework.Program (initializePrototype, runProgram)
 import Framework.Prototype
 import Framework.Prototype.Structure
-import Control.DeepSeq (NFData)
+import Control.DeepSeq (NFData(..))
 import Control.Monad.Catch (MonadThrow, MonadCatch, MonadMask)
 import Control.Exception (evaluate)
 -- 生成的读取入口用它把资产的名义类型解成表示类型。
@@ -55,9 +56,9 @@ import System.Process (callProcess)
 interpreter
   :: (Show cause, Show value, Show method, Ord method, NFData method)
   => String -> [(FilePath, Maybe String)] -> Prototype method
-  -> IO ([Target environment cause value], [Target environment cause String], [(String, SessionSteps environment cause)])
+  -> IO (Compiled environment cause value)
   -> AST -> [EffectSpec] -> IO ()
-interpreter namespace sources prototype createEntries tree specifications = do
+interpreter namespace sources prototype createCompiled tree specifications = do
   hSetEncoding stdout utf8
   streaming <- lookupEnv "EFFECT_CONSOLE_STREAM"
   case streaming of
@@ -67,7 +68,7 @@ interpreter namespace sources prototype createEntries tree specifications = do
   case arguments of
     [] -> do
       verifyInputs
-      (_, rendered) <- runProgram prototype createEntries tree
+      (_, rendered) <- runProgram prototype createCompiled tree
       putStrLn rendered
     ["--generate"] -> generate namespace [file | (file, _) <- sources, takeFileName file == "Handlers.hs"]
     ["--structure"] -> do

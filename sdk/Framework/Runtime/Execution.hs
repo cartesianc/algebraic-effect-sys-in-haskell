@@ -1,68 +1,65 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- Node 按原型中的挂载位置 lower 末端句柄；branch 组合执行闭包。
--- Workflow 执行与受管理任务边界。这里装配 branch、重复消费单元并监督整次运行；
--- Runtime 负责末端及生产任务，Session 负责待交付队列，App 负责单次调用的资源协议。
--- 退出先取消并等待 AST 子任务，再停止生产会话，最后撤销根帧并回收不可达实例。
-module Framework.Runtime.Execution (runStructuredAST) where
+-- 执行 gen 写出的闭包：workflow 逐层执行，资产发布后按回调表同步回调，lifelong 的位置运行它的 Stream 来源。
+-- 这里不遍历原型编排，也不判断值将来会不会来；原型只提供执行帧需要的节点表与 scope 回收的静态事实。
+-- 有限 parallel 等待全部分支。AST 含 lifelong 时，第一个失败或原生异常取消全部任务并结束运行。
+-- 退出先取消并等待 AST 子任务，再撤销根帧并回收不可达实例。
+module Framework.Runtime.Execution (runCompiled, compiledTargets) where
 
 import Framework.Language.Handler (Failure, Output(..))
 import Framework.Runtime
-  ( Target, Handoff, SessionSteps, DeliveryFrame, noHandoff, targetName, lowerTarget, scopeHandlers
-  , newDeliveryFrame, frameDelivery, framePublishes, haltFrame, frameStopping, frameAdmits, boundarySession, sessionLauncher )
+  ( Target, Handoff(..), noHandoff, handoffWithoutResources, lowerTarget, lowerWith, scopeHandlers
+  , Compiled(..), Closure(..), StreamSource(..), Reaction(..), Response(..), Tracking(..) )
+import Framework.Runtime.App (Launch(..), StreamPort(..))
 import Framework.Runtime.Graph
-  ( RuntimeGraph, newRuntimeGraph, configureRuntimeScopes, installSessionLauncher
-  , stopSessions, resetOrigins, runtimeRootFrame, collectRuntimeScopes, finishRuntime, withRuntimeRetention )
+  ( RuntimeGraph, newRuntimeGraph, configureRuntimeScopes, runtimeRootFrame, runtimeScopes, newOrigin, freshOrigin
+  , runtimeDetachedUser
+  , resetOrigins, collectRuntimeScopes, finishRuntime, withRuntimeRetention, runtimeRetentions
+  , readHistory, dropHistory, installReactions, installStatic
+  , Place(..), rootPlace, openBranches, leaveBranch, rejoinBranches
+  , StaticRun, newStaticRun, finishStatic, awaitStatic )
 import Framework.Runtime.Frame
-import Framework.Runtime.Session
-  ( Broken, Stopped(..), DeliveryDrained(..), SubscriptionEnded(..), admitReaders, leaveSession, departSession
-  , retireSession, feedSession, endSession, breakSession )
+import Framework.Runtime.Delivery (SourceEnded(..), SubscriptionEnded(..))
+import Framework.Runtime.Binding (Binding(..), readBindingOwner)
+import Framework.Runtime.Identity (Execution(..))
+import Framework.Runtime.Scope (ScopeBinding, ScopeBindings, newScopeUser, inheritScopeUse, detachScopeUser)
+import Framework.Runtime.Retention (Retention, detachedRetention)
 import Framework.Prototype
 import Framework.Prototype.Index
-import Framework.Prototype.Coordinate (Coord, within)
-import Framework.Prototype.Slot (Slot)
-import Framework.Recursion (Algebra)
-import Framework.Language.AST (AST, WorkflowF(..), foldAST)
+import Framework.Prototype.Coordinate (Coord)
+import Framework.Prototype.Slot (Slot(..))
+import Framework.Language.AST (AST)
 import Control.Concurrent (MVar, ThreadId, forkIOWithUnmask, killThread, newEmptyMVar, putMVar, readMVar, tryPutMVar)
 import Control.Concurrent.MVar (newMVar, modifyMVar)
 import Control.Exception
-  (SomeAsyncException, SomeException, finally, fromException, mask, mask_, onException, throwIO, try, uninterruptibleMask_)
-import Control.Monad (forM, forM_, unless, void)
+  (SomeAsyncException, SomeException, bracket, finally, fromException, mask, throwIO, try, uninterruptibleMask_)
+import Control.Monad (filterM, forM, forM_, void, when)
 import Control.Monad.Except (ExceptT(..), runExceptT)
-import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (partition)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import qualified Data.IntMap.Strict as IntMap
+import qualified Data.IntSet as IntSet
+import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
+import qualified Data.Sequence as Seq
 
--- 执行期环境：lifelong 单元的本次 frame，以及运行监督。
--- 临时规则（局部失败恢复尚未实现）：AST 含 lifelong 时，任何失败（Error 协议诊断之后）
--- 或原生异常都在发生处报告监督，终止整次运行；不含 lifelong 时监督不做任何事。
+-- 执行期环境：本次执行所在的帧、运行监督、订阅回调交付的资产（入口里对它的 requests 直接读交付），
+-- 以及所在的位置（parallel 分支与持续资产的作用范围）。runTracking 是 Untracked 时（gen 判定回收无关的单元），
+-- 这次执行不建帧、不改帧进度、不登记保留根与执行身份；runFrame 仍是外层帧，只作为发布的所在帧传下去。
 data Run environment cause = Run
-  { runExecutionFrame :: ExecutionFrame
-  , runDeliveryFrame :: Maybe (DeliveryFrame environment cause)
-  , runFatal :: Broken cause -> IO ()
-  -- lifelong 单元中已经结束订阅（endStream）的节点；之后各轮跳过它们。lifelong 之外为 Nothing。
-  , runEnded :: Maybe (IORef [Coord])
-  -- 订阅永久结束时立即撤下发布位置，不能等到下一轮才通知当前轮的等待者。
-  , runWithdraw :: [Coord] -> IO ()
+  { runFrame :: !ExecutionFrame
+  , runFatal :: !(Either SomeException (Failure cause) -> IO ())
+  , runPerformed :: ![Slot]
+  , runPlace :: !Place
+  , runTracking :: !Tracking
   }
 
-endedNodes :: Run environment cause -> IO [Coord]
-endedNodes run = maybe (pure []) readIORef (runEnded run)
-
--- 执行树内部的两种提前退出。Problem 是业务失败，沿现有协议传播并报告监督。
--- Finished 是 lifelong 单元的正常结束：本次执行所需的来源已结束并排空。它停止本次执行中尚未启动的后继，
--- 只传到单元边界，不进入 Error 协议，也不通知监督；lifelong 之外不会出现。
-data Halt cause = Finished | Problem (Failure cause)
-
--- Handoff 是已经捕获的绑定；alternative 的候选承接选择阶段的同一份值。
-type Execution environment cause value =
-  Run environment cause -> Handoff environment cause -> ExceptT (Halt cause) IO [value]
-
-type Prepared method environment cause value =
-  WorkflowTree -> Either (PrototypeError method) (Execution environment cause value)
+type Execution' environment cause value =
+  Run environment cause -> Handoff environment cause -> ExceptT (Failure cause) IO [value]
 
 type Worker value = (ThreadId, MVar (Either SomeException value))
 
--- 保持既有并发汇合：等待全部分支；父执行退出时先通知全部子任务停止，再等待清理。
+-- 等待全部分支；父执行退出时先通知全部子任务停止，再等待清理。
 -- killThread 同步等待异常被接收，因此每次投递有独立任务和完成信号，慢 close 不挡住其他投递。
 withWorkers :: [IO value] -> ([Worker value] -> IO result) -> IO result
 withWorkers actions use = mask $ \restore -> do
@@ -109,354 +106,424 @@ retireAfter action retirement = mask $ \restore -> do
 
 withFrameNode :: RuntimeGraph environment cause -> Run environment cause -> Coord -> IO value -> IO value
 withFrameNode graph run node action = mask $ \restore -> do
-  startFrameNode (runExecutionFrame run) node
+  startFrameNode (runFrame run) node
   retireAfter (restore action) $ \_ -> do
-    retired <- completeFrameNode (runExecutionFrame run) node
+    retired <- completeFrameNode (runFrame run) node
     restore (collectRuntimeScopes graph retired)
 
--- 失败照常向上传播，同时报告监督；取消与单元的正常结束都不是失败。
-supervised :: Run environment cause -> IO (Either (Halt cause) value) -> IO (Either (Halt cause) value)
+-- 失败照常向上传播，同时报告监督；取消不是失败。
+supervised :: Run environment cause -> IO (Either (Failure cause) value) -> IO (Either (Failure cause) value)
 supervised run action = do
   outcome <- try action
   case outcome of
     Left (exception :: SomeException)
       | Just (_ :: SomeAsyncException) <- fromException exception -> throwIO exception
       | otherwise -> runFatal run (Left exception) >> throwIO exception
-    Right (Left (Problem problem)) -> runFatal run (Right problem) >> pure (Left (Problem problem))
+    Right (Left problem) -> runFatal run (Right problem) >> pure (Left problem)
     Right value -> pure value
 
--- 回调 boot 的就绪条件：本次 frame 已有该位置所订阅资产的交付。
--- 已有积压时立即领取，没有新发布时挂起；不通过反复调用 handler 试探数据。
--- 来源已结束并排空时不 boot 这个位置：通知本单元（唤醒仍在等其他来源、尚未启动的并行路径），
--- 以 Finished 结束本次执行。
--- 单元结束与来源结束是两件事：来源结束后已发布的交付继续交付；单元结束后不再启动新的位置，
--- 即使它等的来源随后又发布了数据。交付到手之后还要取得启动许可（frameAdmits）才 boot：
--- 等待者无论被结束通知还是被新数据唤醒，都在这里重新判定；通过的视作已启动，单元等它完成。
--- 发布位置在本单元（含派生）的会话等待本轮稳定：确定没有新发布时位置本轮不执行（Quiet），
--- 已封口并排空时只结束这个位置的订阅（Exhausted），不结束单元。
-awaitDeliveries :: Run environment cause -> [Slot] -> IO (Either (Halt cause) Drive)
-awaitDeliveries run sources = case runDeliveryFrame run of
-  Nothing -> pure (Right Driven)
-  Just frame -> do
-    -- 已经在结束的单元不必再领取；这只是提前返回，判定以下面的启动许可为准。
-    stopping <- frameStopping frame
-    if stopping then pure (Left Finished) else do
-      claimed <- go frame [(source, deliver) | source <- sources, Just deliver <- [frameDelivery frame source]]
-      case claimed of
-        Right Driven -> do
-          admitted <- frameAdmits frame
-          pure (if admitted then Right Driven else Left Finished)
-        other -> pure other
+-- 生成的全部末端：scope 句柄与收尾从这里取得。依次是 workflow 与单元的末端、选择读取、来源与派生步骤。
+compiledTargets :: Compiled environment cause value
+                -> ([Target environment cause value], [Target environment cause String], [Target environment cause ()])
+compiledTargets compiled =
+  ( [target | Step _ target <- flows]
+  , [selector | Choose _ _ selector _ <- flows]
+  , [parser | Reaction _ _ (RunDerive _ parser) <- compiledReactions compiled]
+      ++ concat [sourceTargets source | source <- compiledSources compiled] )
   where
-    go _ [] = pure (Right Driven)
-    go frame ((source, deliver) : rest) = do
-      outcome <- deliver
-      case outcome of
-        Left (Broke (Left exception)) -> throwIO exception
-        Left (Broke (Right problem)) -> pure (Left (Problem problem))
-        Left Undriven -> pure (Right Quiet)
-        Left Drained | framePublishes frame source -> pure (Right Exhausted)
-        Left Drained -> haltFrame frame >> pure (Left Finished)
-        Right _ -> go frame rest
+    flows = compiledFlows compiled
+    sourceTargets source = [snd (sourceStream source), snd (sourceParser source)]
 
--- 一个位置本轮是否被驱动。Driven：所订阅资产的交付都已领取；Quiet：本单元发布的会话本轮没有新发布，
--- 位置本轮不执行；Exhausted：本单元发布的会话已封口并排空，位置的订阅随之结束。
-data Drive = Driven | Quiet | Exhausted
-
--- 把节点记为本单元已结束订阅并立即撤下发布位置；之后各轮跳过，两轮之间离开不再读取的会话。
-endNodes :: Run environment cause -> [Coord] -> IO ()
-endNodes run nodes = mask_ $ forM_ (runEnded run) $ \ended -> do
-  atomicModifyIORef' ended (\current -> (nodes ++ current, ()))
-  runWithdraw run nodes
-
--- 已经 boot 的调用在第一次读取时才领取交付、而来源已结束并排空：这次调用放弃，单元正常结束。
--- 调用自身的收尾已由 App 完成；这里只把内部信号换成 Finished 并通知本单元。
-draining :: Run environment cause -> IO (Either (Failure cause) value) -> IO (Either (Halt cause) value)
-draining run action = do
-  outcome <- try action
-  case outcome of
-    Left DeliveryDrained -> mapM_ haltFrame (runDeliveryFrame run) >> pure (Left Finished)
-    Right result -> pure (either (Left . Problem) Right result)
-
--- 节点的调用中 endStream：本次调用放弃、不交出结果，本节点的订阅结束；同一轮中其余位置照常执行。
--- endStream 表示之后不再被驱动：立即撤下发布位置，最后一个位置退出则封口，派生会话可随之排空。
--- 同单元读取还会等待其他并行发布位置及派生处理；两轮之间离开不再有活节点读取的会话。
-subscribing :: Run environment cause -> Coord -> IO (Either (Halt cause) [value]) -> IO (Either (Halt cause) [value])
-subscribing run location action = do
-  outcome <- try action
-  case (outcome, runEnded run) of
-    (Right result, _) -> pure result
-    (Left SubscriptionEnded, Just _) -> do
-      endNodes run [location]
-      pure (Right [])
-    (Left SubscriptionEnded, Nothing) -> ioError (userError ("endStream at " ++ show location
-      ++ " outside a lifelong subscription; regenerate with the SDK effect-codegen command"))
-
--- 并行分支汇合：失败优先；没有失败而某一路正常结束时，整组按正常结束返回。
-joined :: [Either (Halt cause) value] -> Either (Halt cause) [value]
-joined outcomes = case ([problem | Left (Problem problem) <- outcomes], [() | Left Finished <- outcomes]) of
-  (problem : _, _) -> Left (Problem problem)
-  ([], _ : _) -> Left Finished
-  ([], []) -> Right [value | Right value <- outcomes]
-
--- 一次 cata 得到等待原型位置的装配函数：同一层同时核对 AST 骨架和装配动作。
--- 父节点把已经生成的子树描述交给各子闭包；运行时没有另一份链展开或 alternative 推导。
-executionAlgebra
-  :: PrototypeIndex method
-  -> RuntimeGraph environment cause
-  -> [(String, Target environment cause value)]
-  -> [(String, Target environment cause String)]
-  -> Algebra WorkflowF (Prepared method environment cause value)
-executionAlgebra index store entries selectors layer expected = do
-  expectedChildren <- matchWorkflowLayer layer expected
-  -- 原型里的路径只在装配时换成坐标；运行中的闭包只持有坐标。
-  let path = workflowNode expected
-      location = coordAt index path
-      -- 每棵子树退出都撤销未进入的后继；parallel 的退出发生在等待所有子任务之后。
-      managed execution run handoff = ExceptT $ supervised run $
-        retireAfter (runExceptT (execution run handoff)) $ \restore -> do
-          retired <- skipFrameSubtree (runExecutionFrame run) location
-          restore (collectRuntimeScopes store retired)
-      single execution = pure (managed execution)
-      compiledChildren = sequence (zipWith ($) children expectedChildren)
-      children = case layer of
-        Node _ -> []
-        Chain selected -> selected
-        Parallel selected -> selected
-        Alternative selected -> selected
-        Lifelong selected -> selected
-  case (layer, expected) of
-    (Node selected, NodeAt _ _) -> do
-      chain <- chainAt index location
-      unless (chainRole chain == NodeChain && chainTerminal chain == selected) $
-        Left (InvalidPrototype ("Node chain differs at " ++ show location))
-      -- 被 middleware 标注覆盖的挂载使用 gen 特化的 Target；运行时只按静态登记名选取。
-      entry <- resolve entries (hooksLabel index location (chainTerminal chain))
-      let subscribed = nodeSubscriptions (driveAt index location)
-      -- 已经结束订阅的节点不再执行，也不领取交付；退出时由 managed 把它记为跳过。
-      single $ \run handoff -> ExceptT $ do
-        ended <- endedNodes run
-        if location `elem` ended then pure (Right []) else withFrameNode store run location $ do
-          ready <- awaitDeliveries run subscribed
-          case ready of
-            Left halt -> pure (Left halt)
-            Right Quiet -> pure (Right [])
-            Right Exhausted -> endNodes run [location] >> pure (Right [])
-            Right Driven -> withRuntimeRetention store $ \retention ->
-              subscribing run location $ draining run $ fmap (: []) . fst <$>
-                lowerTarget store retention location (runExecutionFrame run) (runDeliveryFrame run) handoff entry
-    (Chain _, _) -> do
-      parts <- compiledChildren
-      single (\run handoff -> concat <$> sequence [part run handoff | part <- parts])
-    (Parallel _, _) -> do
-      parts <- compiledChildren
-      let execution run handoff = ExceptT $ do
-            outcomes <- runParalleled [runExceptT (part run handoff) | part <- parts]
-            pure (concat <$> joined outcomes)
-      single execution
-    (Alternative _, AlternativeAt _ description _) -> do
-      parts <- compiledChildren
-      let selectorAt = coordAt index (alternativeSelector description)
-      chain <- chainAt index selectorAt
-      unless (chainRole chain == SelectorChain
-          && chainTerminal chain == alternativeSource description) $
-        Left (InvalidAlternative path "Selector chain differs from its alternative")
-      selector <- resolve selectors (hooksLabel index selectorAt (chainTerminal chain))
-      constructors <- mapM (constructorAt description . workflowNode) expectedChildren
-      let candidates = zip constructors (zip (map (coordAt index . workflowNode) expectedChildren) parts)
-          members = nodeMembers (driveAt index location)
-      -- 选择读取执行共同的 Excu 一次，按声明顺序取第一个判定成功的候选；它的捕获交给该候选。
-      -- 候选中的节点都已结束订阅时，选择读取不再执行，整个 alternative 跳过。
-      single $ \run handoff -> ExceptT $ withRuntimeRetention store $ \retention -> do
-       ended <- endedNodes run
-       if not (null members) && all (`elem` ended) members then pure (Right []) else do
-        chosen <- withFrameNode store run selectorAt $ draining run $ do
-          (selected, captured) <- lowerTarget store retention selectorAt
-            (runExecutionFrame run) (runDeliveryFrame run) handoff selector
-          pure (fmap (\context -> Just (context, captured)) selected)
-        case chosen of
-          -- 选择读取失败或来源耗尽时不启动候选。
-          Left halt -> pure (Left halt)
-          Right Nothing -> pure (Right [])
-          Right (Just (constructor, captured)) -> case lookup constructor candidates of
-            Just (selectedNode, candidate) -> do
-              retired <- concat <$> mapM (skipFrameSubtree (runExecutionFrame run))
-                [node | (_, (node, _)) <- candidates, node /= selectedNode]
-              collectRuntimeScopes store retired
-              runExceptT (candidate run captured)
-            Nothing -> ioError (userError ("No alternative candidate for the Context " ++ constructor
-              ++ "; regenerate with the SDK effect-codegen command"))
-    -- 进入 lifelong 时取得本边界的会话（按需启动生产），各单元并发、互不等待地重复执行。
-    -- 单元在所需来源结束并排空后各自正常结束；全部单元结束后，停止本边界的生产任务并等待其收尾，
-    -- lifelong 才成功返回，外层后继继续执行。执行结果不累积，成功时不带结果。
-    -- 失败与取消保持原规则：失败在发生处已经报告监督，随整次运行终止。
-    -- 每个会话在进入时登记它的读取方与游标，会话据此保留尚未领取的发布；
-    -- 单元结束即离开。全部单元离开后会话只剩最新一条，留给 lifelong 的后继读取。
-    -- 由某份资产驱动的会话也是它的读取方，与单元一同登记，游标交给那份会话的生产任务，
-    -- 它在上游结束并排空后结束并离开。
-    (Lifelong _, LifelongAt _ description _) -> do
-      compiled <- zip (map workflowNode expectedChildren) <$> compiledChildren
-      units <- mapM (\unit -> (,) (coordAt index unit) <$> maybe (Left (InvalidLifelong unit "Missing compiled unit")) Right (lookup unit compiled))
-        (lifelongUnits description)
-      -- ReuseOutput 的发布位置在装配时换成坐标。
-      let reuses session = case sessionPlan session of
-            ReuseOutput nodes -> map (coordAt index) nodes
-            _ -> []
-      sources <- mapM (\session -> case [route | route <- drivingSessions (protoDriving (indexedPrototype index))
-          , driveSessionBoundary route == Just path, driveSessionAsset route == sessionAsset session] of
-        [route] -> Right (sessionAsset session, sessionPlan session, slotOf index (driveSessionSource route), reuses session)
-        _ -> Left (InvalidLifelong path "Missing generated session driver")) (lifelongSessions description)
-      -- 读取位置与派生关联由 Booter 给出；这里只检查本单元实际结束的位置。
-      let access ended _ source unit = any (available ended)
-            (maybe [] id (lookup source (unitReaders (unitAt index unit))))
-          available ended (ReadsAt position) = live ended position
-          available ended (ChoosesAmong members) = any (live ended) members
-          live ended position = not (any (position `within`) ended)
-          needs unit ended source = access ended "" source unit
-      single $ \run handoff -> ExceptT $ do
-        opened <- forM sources $ \(asset, plan, source, published) ->
-          (,,,,) asset plan source published <$> boundarySession store location source handoff
-        sessions <- forM opened $ \(asset, _, source, _, session) -> do
-          let driven = [dependent | (_, Derive upstream, _, _, dependent) <- opened, upstream == asset]
-          cursors <- admitReaders session
-            ([access [] asset source unit | (unit, _) <- units] ++ map (const True) driven)
-          sequence_ (zipWith (\dependent -> feedSession dependent session) driven (drop (length units) cursors))
-          pure (source, session, take (length units) cursors)
-        -- 接收原始链输出的会话随发布位置结束，不等所有下游一起结束：
-        -- 否则下游正在等本会话的结束，整个 lifelong 就永远无法汇合。
-        -- 发布位置按节点计：节点 endStream 或所在单元结束都撤下它，全部撤下才封口；逐轮完成不撤下。
-        -- 单元失败时，它尚未撤下的发布位置使会话失败。
-        publishers <- forM [(nodes, session) | (_, ReuseOutput _, _, nodes, session) <- opened] $ \(nodes, session) -> do
-          pending <- newMVar nodes
-          pure (session, pending)
-        let withdraw positions result = forM_ publishers $ \(session, pending) -> do
-              remaining <- modifyMVar pending $ \owners ->
-                let rest = filter (\owner -> not (any (owner `within`) positions)) owners
-                in pure (rest, if length rest == length owners then Nothing else Just rest)
-              case (remaining, result) of
-                (Just _, Left problem) -> breakSession session (Right problem)
-                (Just [], Right ()) -> endSession session
-                _ -> pure ()
-        -- 本单元发布及其 Derive 后继已在 gen 标出；运行时等待协议只读该关系。
-        let local unit = unitLocals (unitAt index unit)
-        outcomes <- runParalleled
-          [ do
-              outcome <- repeatUnit location run handoff
-                [(source, (session, cursors !! index)) | (source, session, cursors) <- sessions]
-                (local (fst unit)) (needs (fst unit)) (\ended -> withdraw ended (Right ())) unit
-              withdraw [fst unit] (() <$ outcome)
-              pure outcome
-          | (index, unit) <- zip [0 ..] units ]
-        -- 读取方都已离开：计数归零时多数会话已经退役，这里补上其余的并等待任务退出。此后不再接受发布。
-        -- 上游排在前面，逆序退役：被驱动的会话先停并离开上游。
-        mapM_ (\(_, session, _) -> retireSession session >> endSession session) (reverse sessions)
-        pure (either (Left . Problem) Right (concat <$> sequence outcomes))
-    _ -> Left PrototypeWorkflowMismatch
+-- workflow 与各单元回调里的全部闭包层。
+compiledFlows :: Compiled environment cause value -> [Closure environment cause value]
+compiledFlows compiled = concatMap layers (compiledWorkflow compiled : [flow | Reaction _ _ (RunUnit _ _ flow) <- compiledReactions compiled])
   where
-    resolve compiled selected =
-      maybe (Left (UnknownPrototypeTarget selected)) Right (lookup selected compiled)
-    constructorAt description location =
-      maybe (Left (InvalidAlternative location "Missing candidate Context")) Right
-        (lookup location (alternativeCases description))
-    -- 单元的游标属于（单元，会话），进入 lifelong 时从会话首条开始。
-    -- 每次执行是新的 frame：先移出该单元上一次执行的 Origin，执行结果不累积；
-    -- 同一单元逐次处理，本次结束后才领取下一条。所需来源结束并排空时单元正常结束，不再开始下一次执行；
-    -- 发生在一次执行中途时，已完成的部分不回滚，尚未启动的部分放弃。
-    -- 消费方结束按引用计数逐层传递：节点 endStream 时立即撤下发布位置，之后各轮跳过它；
-    -- 单元不再有活节点读取的会话立即离开（计数归零的会话随之退役），之后的 frame 不再领取它；
-    -- 单元的节点全部结束订阅时单元正常结束。parallel 的其他单元不受影响。
-    -- 本地会话（local）包含 Derive 间接依赖；等待实际轮帧及派生完成水位，
-    -- 本轮稳定后没有新发布才跳过，会话封口并排空后读取位置的订阅随之结束。
-    -- 单元正常结束时离开仍持有的会话并按计数退役；失败或取消只离开，停止交给 lifelong 返回或运行结束。
-    -- Stage 3 执行边界 v1（2026-11-18）：每轮的 ExecutionFrame 表达有限待用，
-    -- DeliveryFrame 固定本轮领取，Retention 覆盖整轮交接；退出依次撤销，再调用既有 scope GC。
-    -- 与 Runtime.withStep 共用底层协议，但不共用循环：消费等待交付，生产按自己的来源推进。
-    -- Finished 结束单元，endStream 只撤销相应节点；来源封口和生产任务退役由 Session 协调。
-    repeatUnit boundary run handoff cursors local needed withdraw (unit, execute) = do
-      ended <- newIORef []
-      held <- newIORef cursors
-      let members = nodeMembers (driveAt index unit)
-          settle seen = do
-            current <- readIORef ended
-            let fresh = filter (`notElem` seen) current
-            unless (null fresh) $ do
-              taken <- readIORef held
-              -- 只离开本单元登记为读取方的会话；不读取的会话仍留在 frame 中，作为本单元发布位置的出口。
-              let (kept, left) = partition (\(source, _) -> needed current source || not (needed [] source)) taken
-              writeIORef held kept
-              mapM_ (\(_, (session, cursor)) -> departSession session cursor) left
-            pure current
-          loop seen = do
-            current <- settle seen
-            if all (`elem` current) members then pure (Right []) else do
-              resetOrigins store unit
-              outcome <- withRuntimeRetention store $ \retention -> mask $ \restore -> do
-                frame <- newChildFrame (runExecutionFrame run) boundary
-                  (unitFrameNodes (unitAt index unit))
-                delivery <- readIORef held >>= newDeliveryFrame retention frame local [(source, session) | (source, (session, _)) <- cursors]
-                retireAfter
-                  (restore (runExceptT (execute run { runExecutionFrame = frame, runDeliveryFrame = Just delivery
-                                                    , runEnded = Just ended, runWithdraw = withdraw } handoff))) $ \_ -> do
-                    retired <- finishExecutionFrame frame
-                    restore (collectRuntimeScopes store retired)
-              case outcome of
-                Left (Problem problem) -> pure (Left problem)
-                Left Finished -> pure (Right [])
-                Right _ -> loop current
-      outcome <- loop [] `onException` mapM_ (\(_, (session, cursor)) -> leaveSession session cursor) cursors
-      remaining <- readIORef held
-      forM_ remaining $ \(_, (session, cursor)) -> case outcome of
-        Right _ -> departSession session cursor
-        Left _ -> void (leaveSession session cursor)
-      pure outcome
+    layers flow = flow : case flow of
+      Serial _ parts -> concatMap layers parts
+      Concurrent _ parts -> concatMap (layers . snd) parts
+      Choose _ _ _ candidates -> concat [layers candidate | (_, _, candidate) <- candidates]
+      _ -> []
 
--- Prototype 已在 SDK 入口完整求值并校验；这里一次 fold 核对当前 AST 并装配全部入口。
--- 所有 Either 分支完成后才安装独立 ScopeTree 的关系、执行业务。
--- 两类 boot、资产和实例使用共享 RuntimeGraph；方法体仍由已装配的闭包执行。
--- 生产会话按需启动；AST 结束（或被取消）后先取消全部会话并等待其步骤收尾，再退休根帧。
-runStructuredAST
-  :: (Eq method, Show method)
-  => Prototype method -> AST
-  -> [Target environment cause value]
-  -> [Target environment cause String]
-  -> [(String, SessionSteps environment cause)]
-  -> IO (Output cause [value])
-runStructuredAST prototype tree entries selectors sessions = do
-  -- 原型只编一次索引；运行中按 Coord 与来源名直接取 gen 写下的事实。
+-- lifelong 的来源与静态运行的来源。
+compiledSources :: Compiled environment cause value -> [StreamSource environment cause]
+compiledSources compiled = [source | Drive _ (Just source) <- compiledFlows compiled]
+  ++ [source | (_, _, source) <- compiledStatic compiled]
+
+-- Prototype 已在 SDK 入口完整求值并校验；这里核对当前 AST 就是编译时的那一份，再执行生成的闭包。
+runCompiled :: (Eq method, Show method)
+            => Prototype method -> AST -> Compiled environment cause value -> IO (Output cause [value])
+runCompiled prototype tree compiled = do
+  either (ioError . userError . show) pure (validateWorkflow prototype tree)
   let index = indexPrototype prototype
-  store <- newRuntimeGraph index (scopeHandlers entries)
-  -- 挂载来自已校验的 Prototype；运行时只折叠实际的业务树。
-  prepared <- either (ioError . userError . show) pure $
-    foldAST (executionAlgebra index store compiled readers) tree (protoWorkflow prototype)
+      (entries, selectors, steps) = compiledTargets compiled
+  store <- newRuntimeGraph index (scopeHandlers entries ++ scopeHandlers selectors ++ scopeHandlers steps)
   configureRuntimeScopes store
-  retireAfter (if null (drivingUnits (protoDriving prototype))
-    then do
-      installSessionLauncher store (sessionLauncher store sessions (const (pure ())))
-      runExceptT (prepared (Run (runtimeRootFrame store) Nothing (const (pure ())) Nothing (const (pure ()))) noHandoff)
-        >>= completed
-    else do
-      -- 第一个失败或原生异常结束整次运行：取消 AST 中的全部任务并等待其收尾，再停止会话，
-      -- 最后以最初的那个失败报告；AST 未进入 lifelong 而正常结束时照常返回。
-      settled <- newEmptyMVar
-      let settle = void . tryPutMVar settled
-          run = Run (runtimeRootFrame store) Nothing (settle . Left) Nothing (const (pure ()))
-          work = do
-            outcome <- try (runExceptT (prepared run noHandoff))
+  ended <- newIORef []
+  delivered <- newIORef Map.empty
+  detached <- detachedRetention (runtimeRetentions store)
+  statics <- newMVar Map.empty
+  settled <- newEmptyMVar
+  let settle = void . tryPutMVar settled
+      tables = compiledTables index compiled
+      machine = Machine index store tables ended delivered detached
+        (IntMap.fromListWith (flip (++))
+          [(slotNumber asset, [(scope, respond machine response)]) | Reaction asset scope response <- compiledReactions compiled])
+      -- 每个 lifelong 在 tableDriveAssets 都有一项，包括只订阅事件的作用域。
+      -- 有限并行按声明顺序汇总；含 lifelong 时，失败必须能唤停持续执行的兄弟。
+      reportFailure = if Map.null (tableDriveAssets tables) then const (pure ()) else settle . Left
+      root = Run (runtimeRootFrame store) reportFailure [] rootPlace Tracked
+      workflow = stage machine (compiledWorkflow compiled)
+  installReactions store (reactTo machine root)
+  installStatic store (staticRun machine root statics)
+  retireAfter (do
+      let work = do
+            outcome <- try (runExceptT (workflow root noHandoff))
             settle (either (Left . Left) Right outcome)
-      installSessionLauncher store (sessionLauncher store sessions (settle . Left))
       result <- withWorkers [work] (const (readMVar settled))
       case result of
         Left (Left exception) -> throwIO exception
         Left (Right problem) -> pure (Failed problem)
-        Right outcome -> completed outcome)
-    (\_ -> stopSessions store `finally` do
+        Right (Right values) -> pure (Succ values)
+        Right (Left problem) -> pure (Failed problem))
+    (\_ -> do
       _ <- finishExecutionFrame (runtimeRootFrame store)
       finishRuntime store)
+
+-- 一次运行的执行状态：哪些节点已 endStream，以及 behavior 在各作用范围里上一次回调的值。
+data Machine method environment cause value = Machine
+  { machineIndex :: PrototypeIndex method
+  , machineGraph :: RuntimeGraph environment cause
+  , machineTables :: Tables environment cause value
+  , machineEnded :: IORef [Coord]
+  , machineDelivered :: IORef (Map.Map (Int, Maybe NodeId) environment)
+  -- Untracked 执行的保留根：从未登记，普通值是空操作，交来资源则报错（gen 的判定与交付不符）。
+  , machineDetached :: Retention environment cause
+  -- 回调表：资产 → 回调（作用范围，编好的回应），保持生成的顺序。
+  , machineReactions :: IntMap.IntMap [(Maybe NodeId, Respond environment cause)]
+  }
+
+-- gen 写出的回调表、来源与静态运行按查找键排好，启动时建一次；发布、交付与激活的热路径只按键取，
+-- 不再遍历整张表。内容与顺序都来自生成的程序，运行时不增删、不重新判断。
+data Tables environment cause value = Tables
+  -- behavior 资产 → 比较器（写在它的来源上）。
+  { tableSame :: IntMap.IntMap (environment -> environment -> Bool)
+  -- 作用范围（lifelong 路径或静态运行标识）→ 由来源驱动的单元，以及这些单元的成员节点。
+  , tableUnits :: Map.Map NodeId [NodeId]
+  , tableMembers :: Map.Map NodeId [Coord]
+  -- lifelong 路径 → 它的会话资产（来源开始与结束时放掉这些资产在该作用范围里的历史）。
+  , tableDriveAssets :: Map.Map NodeId [Slot]
+  -- 被 requests 的持续资产 → 静态运行的标识与根来源。
+  , tableStatic :: IntMap.IntMap (NodeId, StreamSource environment cause)
+  -- 持续资产（交付另带视图）。
+  , tableContinuous :: IntSet.IntSet
+  }
+
+compiledTables :: PrototypeIndex method -> Compiled environment cause value -> Tables environment cause value
+compiledTables index compiled = Tables
+  { tableSame = IntMap.fromListWith keepFirst
+      [(slotNumber (sourceAsset source), same) | source <- compiledSources compiled, Just same <- [sourceSame source]]
+  , tableUnits = units
+  , tableMembers = Map.map (\owned -> concat [nodeMembers (driveAt index (coordAt index unit)) | unit <- owned]) units
+  , tableDriveAssets = Map.fromList
+      [ (path, [slotOf index (provider (sessionAsset session)) | session <- lifelongSessions description])
+      | (path, description) <- workflowLifelongs (protoWorkflow prototype) ]
+  , tableStatic = IntMap.fromListWith keepFirst
+      [(slotNumber asset, (scope, selected)) | (asset, scope, selected) <- compiledStatic compiled]
+  , tableContinuous = IntSet.fromList
+      [number | (number, effect) <- zip [0 ..] (protoEffects prototype), effectContinuous effect]
+  }
   where
-    compiled = [(targetName entry, entry) | entry <- entries]
-    readers = [(targetName entry, entry) | entry <- selectors]
-    -- Finished 只在 lifelong 单元内产生，并在单元边界换成单元的正常结束；到达这里说明装配与原型不一致。
-    completed (Right values) = pure (Succ values)
-    completed (Left (Problem problem)) = pure (Failed problem)
-    completed (Left Finished) = ioError (userError
-      "A stream delivery ended outside a lifelong unit; regenerate with the SDK effect-codegen command")
+    prototype = indexedPrototype index
+    units = Map.fromListWith (flip (++))
+      [(scope, [unit]) | Reaction _ (Just scope) (RunUnit unit _ _) <- compiledReactions compiled]
+    keepFirst _ earlier = earlier
+    provider asset = case [effectName effect | effect <- protoEffects prototype, effectProduces effect == Just asset] of
+      name : _ -> name
+      [] -> asset
+
+-- workflow 闭包的一层：执行这一层，退出时撤销本子树尚未进入的节点。
+-- 启动时把生成的闭包数据编成执行函数一次（stage）：坐标、成员与候选这些静态查找都在 lambda 之外完成，
+-- 每次执行只做本次的工作。闭包的形状与语义仍由 Generated/Program.hs 的数据决定。
+stage :: Machine method environment cause value -> Closure environment cause value -> Execution' environment cause value
+stage machine flow = case flow of
+  Step path target ->
+    let location = coordAt index path
+    in \run handoff -> managed machine run location $ ExceptT $ do
+      endedNow <- readIORef (machineEnded machine)
+      if location `elem` endedNow then pure (Right []) else tracked run (withFrameNode graph run location) $
+        retained machine run $ \retention -> do
+          outcome <- try (lowerTarget graph (runTracking run) retention location (runFrame run) (runPlace run) handoff
+            (runPerformed run) target)
+          case outcome of
+            Right (result, _) -> pure ((: []) <$> result)
+            -- endStream：本次调用放弃，这个节点之后不再被回调；同一次回调中其余位置照常执行。
+            Left SubscriptionEnded
+              | null (runPerformed run) -> ioError (userError ("endStream at " ++ show path
+                  ++ " outside a lifelong subscription; regenerate with the SDK effect-codegen command"))
+              | otherwise -> do
+                  atomicModifyIORef' (machineEnded machine) (\current -> (location : current, ()))
+                  pure (Right [])
+  Serial path parts ->
+    let location = coordAt index path
+        staged = map (stage machine) parts
+    in \run handoff -> managed machine run location $ concat <$> sequence [part run handoff | part <- staged]
+  -- 各分支开始前一次登记全部分支可能发布的资产；分支退出（含失败与取消）时撤销登记并唤醒等待的 require。
+  Concurrent path parts ->
+    let location = coordAt index path
+        staged = [(slots, stage machine part) | (slots, part) <- parts]
+    in \run handoff -> managed machine run location $ ExceptT $
+      bracket (openBranches graph (map fst staged)) (rejoinBranches graph) $ \identities -> do
+        let within identity = run { runPlace = (runPlace run) { placeBranches = identity : placeBranches (runPlace run) } }
+        outcomes <- runParalleled
+          [ runExceptT (part (within identity) handoff) `finally` leaveBranch graph identities identity
+          | (identity, (_, part)) <- zip identities staged ]
+        pure (concat <$> sequence outcomes)
+  Choose path selectorPath selector candidates ->
+    let location = coordAt index path
+        selectorAt = coordAt index selectorPath
+        members = nodeMembers (driveAt index location)
+        -- 每个候选：判定它的 Context、编好的执行函数，以及选中它时要撤销的其余候选位置。
+        staged = [ (name, stage machine candidate, [coordAt index other | (_, other, _) <- candidates, other /= node])
+                 | (name, node, candidate) <- candidates ]
+    in \run handoff -> managed machine run location $ ExceptT $ retained machine run $ \retention -> do
+      endedNow <- readIORef (machineEnded machine)
+      -- 候选中的节点都已结束订阅时，选择读取不再执行，整个 alternative 跳过。
+      if not (null members) && all (`elem` endedNow) members then pure (Right []) else do
+        chosen <- tracked run (withFrameNode graph run selectorAt) $
+          lowerTarget graph (runTracking run) retention selectorAt (runFrame run) (runPlace run) handoff (runPerformed run) selector
+        case chosen of
+          (Left problem, _) -> pure (Left problem)
+          (Right constructor, selection) -> case [(candidate, others) | (name, candidate, others) <- staged, name == constructor] of
+            (candidate, others) : _ -> do
+              captured <- handoffWithoutResources selection
+              tracked run id $ do
+                retired <- concat <$> mapM (skipFrameSubtree (runFrame run)) others
+                collectRuntimeScopes graph retired
+              runExceptT (candidate run captured)
+            [] -> ioError (userError ("No alternative candidate for the Context " ++ constructor
+              ++ "; regenerate with the SDK effect-codegen command"))
+  -- lifelong 的位置：只有 Stream 来源需要运行。来源结束后放掉 socket 资产的历史（最新值保留给后继），
+  -- 撤销这些单元在根帧里的未来位置；event 单元的回调整次运行有效，位置保留。
+  Drive path source ->
+    let assets = driveAssets machine path
+        units = map (coordAt index) (socketUnits machine path)
+    in \run handoff -> ExceptT $ supervised run $ do
+      outcome <- maybe (pure Nothing) (\selected -> runSource machine run path selected handoff) source
+      forM_ source $ \_ -> do
+        dropHistory graph path assets
+        retired <- concat <$> mapM (skipFrameSubtree (runFrame run)) units
+        collectRuntimeScopes graph retired
+      pure (maybe (Right []) Left outcome)
+  where
+    index = machineIndex machine
+    graph = machineGraph machine
+
+-- 每棵子树退出都撤销未进入的后继；parallel 的退出发生在等待所有子任务之后。
+-- Untracked 的执行没有自己的帧：外层帧（根帧）里这些位置是单元将来的回调，不能被它改动；
+-- 它的回调在 respond 处整体受监督一次，这里不再逐层包装。
+managed :: Machine method environment cause value -> Run environment cause -> Coord
+        -> ExceptT (Failure cause) IO [value] -> ExceptT (Failure cause) IO [value]
+managed machine run location inner = case runTracking run of
+  Untracked -> inner
+  Tracked -> ExceptT $ supervised run $ retireAfter (runExceptT inner) $ \restore -> do
+    retired <- skipFrameSubtree (runFrame run) location
+    restore (collectRuntimeScopes (machineGraph machine) retired)
+
+-- 只在登记的执行里改帧进度、建保留根；Untracked 用从未登记的保留根。
+tracked :: Run environment cause -> (IO result -> IO result) -> IO result -> IO result
+tracked run frameWork action = case runTracking run of
+  Tracked -> frameWork action
+  Untracked -> action
+
+retained :: Machine method environment cause value -> Run environment cause
+         -> (Retention environment cause -> IO result) -> IO result
+retained machine run action = case runTracking run of
+  Tracked -> withRuntimeRetention (machineGraph machine) action
+  Untracked -> action (machineDetached machine)
+
+-- lifelong 的持续资产（来源、派生与复用输出）；来源结束时放掉它们的历史。
+driveAssets :: Machine method environment cause value -> NodeId -> [Slot]
+driveAssets machine path = Map.findWithDefault [] path (tableDriveAssets (machineTables machine))
+
+-- 由来源驱动（订阅持续资产）的单元；只有 event 订阅的单元不在其中。
+socketUnits :: Machine method environment cause value -> NodeId -> [NodeId]
+socketUnits machine path = Map.findWithDefault [] path (tableUnits (machineTables machine))
+
+-- 回调表的入口：一次发布之后，依次执行对这份资产有效的回调；第一个失败返回给发布方。
+-- event 回调整次运行有效；其余回调只回应自己作用范围（所属 lifelong 或静态运行）里的发布。
+-- behavior 的资产与同一作用范围里上一次回调的值相等时不回调。回调继承发布方的位置。
+reactTo :: Machine method environment cause value -> Run environment cause
+        -> Place -> Slot -> ScopeBinding environment cause -> ScopeBindings environment cause -> IO (Maybe (Failure cause))
+reactTo machine run at source value captured = do
+  let scope = placeScope at
+      reactions = IntMap.findWithDefault [] (slotNumber source) (machineReactions machine)
+      applies (reactionScope, _) = maybe True ((== scope) . Just) reactionScope
+      key = (slotNumber source, scope)
+  if not (any applies reactions) then pure Nothing else do
+    changed <- case sameOf machine source of
+      Nothing -> pure True
+      Just same -> atomicModifyIORef' (machineDelivered machine) $ \earlier ->
+        case Map.lookup key earlier of
+          Just previous | same previous (bindingValues value) -> (earlier, False)
+          _ -> (Map.insert key (bindingValues value) earlier, True)
+    if not changed then pure Nothing
+      else do
+        -- 同一次发布对所有回调是同一份交付：回调不能再发布它订阅的资产（gen 的回调环检查），视图在回调之间不变。
+        handoff <- deliveryOf machine at source value captured
+        let here = run { runPlace = at }
+            firstFailure [] = pure Nothing
+            firstFailure (reaction@(_, response) : rest)
+              | applies reaction = response here source handoff >>= maybe (firstFailure rest) (pure . Just)
+              | otherwise = firstFailure rest
+        firstFailure reactions
+
+-- behavior 资产的比较：它的来源在生成的 Drive 或静态运行里写着。
+sameOf :: Machine method environment cause value -> Slot -> Maybe (environment -> environment -> Bool)
+sameOf machine source = IntMap.lookup (slotNumber source) (tableSame (machineTables machine))
+
+-- 一次回调。Unit：单元在新的执行帧里执行一次，交付作为固定捕获交给它（持续资产另带到这一条为止的历史）；
+-- 单元的节点都已 endStream 时不再执行。RunDerive：在派生挂载执行派生资产的 parser；被驱动链 endStream 后不再执行。
+-- 与 stage 一样在启动时编好：单元坐标、成员、帧节点与作用范围只算一次。
+type Respond environment cause = Run environment cause -> Slot -> Handoff environment cause -> IO (Maybe (Failure cause))
+
+respond :: Machine method environment cause value -> Response environment cause value -> Respond environment cause
+respond machine response = case response of
+  -- 回收无关的单元：不建帧、不重置 Origin、不登记保留根，交付与失败照常。
+  RunUnit path Untracked flow ->
+    let (members, scope, body) = unitParts path flow
+    in \run source handoff -> do
+      endedNow <- readIORef (machineEnded machine)
+      if not (null members) && all (`elem` endedNow) members then pure Nothing else do
+        let inside = run { runPerformed = [source], runTracking = Untracked
+              , runPlace = (runPlace run) { placeScope = scope } }
+        either Just (const Nothing) <$> supervised run (runExceptT (body inside handoff))
+  RunUnit path Tracked flow ->
+    let unit = coordAt index path
+        frameNodes = unitFrameNodes (unitAt index unit)
+        (members, scope, body) = unitParts path flow
+    in \run source handoff -> do
+      endedNow <- readIORef (machineEnded machine)
+      if not (null members) && all (`elem` endedNow) members then pure Nothing else do
+        resetOrigins graph unit
+        outcome <- withRuntimeRetention graph $ \_ -> mask $ \restore -> do
+          frame <- newChildFrame (runtimeRootFrame graph) frameNodes []
+          -- 单元在所属 lifelong 的作用范围里执行：它经输出联立发布的持续资产与派生按这个 lifelong 记历史、回调。
+          let inside = run { runFrame = frame, runPerformed = [source], runTracking = Tracked
+                , runPlace = (runPlace run) { placeScope = scope } }
+          retireAfter
+            (restore (runExceptT (body inside handoff))) $ \_ -> do
+              retired <- finishExecutionFrame frame
+              restore (collectRuntimeScopes graph retired)
+        pure (either Just (const Nothing) outcome)
+  RunDerive path parser ->
+    let mount = coordAt index path
+    in \run _ handoff -> do
+      endedNow <- readIORef (machineEnded machine)
+      if mount `elem` endedNow then pure Nothing else do
+        outcome <- try (withRuntimeRetention graph $ \retention ->
+          lowerTarget graph Tracked retention mount (runtimeRootFrame graph) (runPlace run) handoff [] parser)
+        collectRuntimeScopes graph [mount]
+        case outcome of
+          Left SubscriptionEnded -> do
+            atomicModifyIORef' (machineEnded machine) (\current -> (mount : current, ()))
+            pure Nothing
+          Right (result, _) -> pure (either Just (const Nothing) result)
+  where
+    index = machineIndex machine
+    graph = machineGraph machine
+    -- 单元的成员节点、所在 lifelong 的作用范围与编好的执行函数。
+    unitParts path flow =
+      (nodeMembers (driveAt index (coordAt index path)), Just (take (length path - 1) path), stage machine flow)
+
+-- 一次发布交给回调的内容：这份资产与发布方本次已捕获的普通绑定；持续资产另带本作用范围到这一条为止的视图。
+deliveryOf :: Machine method environment cause value -> Place -> Slot -> ScopeBinding environment cause
+           -> ScopeBindings environment cause -> IO (Handoff environment cause)
+deliveryOf machine at source value captured = do
+  let continuous = IntSet.member (slotNumber source) (tableContinuous (machineTables machine))
+  view <- if continuous then readHistory (machineGraph machine) False (placeScope at) source else pure Nothing
+  pure (Handoff ((source, value) : captured) [(source, maybe (Seq.singleton value) id view) | continuous])
+
+-- 运行一个 Stream 来源直到它 streamEnd，或它在这个作用范围里的订阅单元全部 endStream。
+-- 来源方法正常返回就再调用一次（下一步）；每次 rawemit 在来源的调用栈里执行一次 parser，parser 的发布同步回调。
+-- 来源与每次 parser 各自登记实际使用；parser 继承来源本次已捕获的资源，原生产身份与关闭责任不变。
+-- Untracked 的来源（gen 判定与回收无关）：两者共用运行图里从不登记实例的使用者与从不登记的保留根，
+-- 只发放 Origin 序号，步骤结束不扫描回收；parser 的调用同样不登记。
+-- 返回 Just 是来源或回调的失败。
+runSource :: Machine method environment cause value -> Run environment cause -> NodeId -> StreamSource environment cause
+          -> Handoff environment cause -> IO (Maybe (Failure cause))
+runSource machine run scope source (Handoff given views) = do
+  -- 每次运行从空的历史与 behavior 比较开始：同一 lifelong 再次执行或另一处订阅同一来源时不沿用上一次的状态。
+  dropHistory graph scope (driveAssets machine scope)
+  atomicModifyIORef' (machineDelivered machine) (\earlier -> (Map.filterWithKey (\(_, at) _ -> at /= Just scope) earlier, ()))
+  loop
+  where
+    at = (runPlace run) { placeScope = Just scope }
+    index = machineIndex machine
+    graph = machineGraph machine
+    (streamPath, stream) = sourceStream source
+    (parserPath, parser) = sourceParser source
+    streamMount = coordAt index streamPath
+    parserMount = coordAt index parserPath
+    tracking = sourceTracking source
+    loop = do
+      execution <- BusinessExecution <$> case tracking of
+        Tracked -> newOrigin graph streamMount
+        Untracked -> freshOrigin graph streamMount
+      taken <- try $ withStep execution $ \owner retention -> do
+        let deliver text captured = withStep execution $ \parserOwner parserRetention -> do
+              when (tracking == Tracked) (inheritScopeUse owner parserOwner)
+              resources <- filterM (fmap isJust . readBindingOwner . snd) captured
+              let launch = Launch
+                    { launchBindings = resources ++ [entry | entry@(name, _) <- given, name `notElem` map fst resources]
+                    , launchViews = views, launchPort = ParserInput text, launchPerformed = []
+                    , launchUser = Just parserOwner, launchFrame = runtimeRootFrame graph, launchRetention = parserRetention
+                    , launchPlace = at, launchTracking = tracking }
+              (outcome, _, _) <- lowerWith graph parserMount launch parser
+              -- 订阅单元全部 endStream：下一次 rawemit 之前结束来源。
+              finished <- subscribersEnded
+              when (finished && either (const False) (const True) outcome) (throwIO SourceEnded)
+              pure outcome
+        (outcome, _, _) <- lowerWith graph streamMount (Launch given views (SourcePort deliver) [] (Just owner)
+          (runtimeRootFrame graph) retention at tracking) stream
+        pure outcome
+      case taken of
+        Left SourceEnded -> pure Nothing
+        Right (Left problem) -> pure (Just problem)
+        Right (Right ()) -> do
+          finished <- subscribersEnded
+          if finished then pure Nothing else loop
+    withStep _ action | tracking == Untracked = action (runtimeDetachedUser graph) (machineDetached machine)
+    withStep execution action = mask $ \restore -> do
+      owner <- newScopeUser (runtimeScopes graph) execution
+      restore (withRuntimeRetention graph (action owner)) `finally` (do
+        detachScopeUser owner
+        collectRuntimeScopes graph [streamMount, parserMount])
+    subscribersEnded = do
+      endedNow <- readIORef (machineEnded machine)
+      let tables = machineTables machine
+          units = Map.findWithDefault [] scope (tableUnits tables)
+          members = Map.findWithDefault [] scope (tableMembers tables)
+      pure (not (null units) && all (`elem` endedNow) members)
+
+-- lifelong 之外 requests 一份持续资产：同步运行它的根来源直到结束（派生链的回调以静态运行的标识生效），
+-- 同一个根来源在一次运行中只运行一次；并发的请求方等这一次运行结束。历史保留到运行结束。
+staticRun :: Machine method environment cause value -> Run environment cause
+          -> MVar (Map.Map NodeId (StaticRun cause)) -> Place -> Slot -> IO (Either (Failure cause) NodeId)
+staticRun machine run statics at source = case IntMap.lookup (slotNumber source) (tableStatic (machineTables machine)) of
+  Just (scope, selected) -> mask $ \restore -> do
+    -- 登记新来源的请求负责填入共享结果，只在执行来源时恢复取消。
+    (done, fresh) <- modifyMVar statics $ \started -> case Map.lookup scope started of
+      Just done -> pure (started, (done, False))
+      Nothing -> do
+        done <- newStaticRun
+        pure (Map.insert scope done started, (done, True))
+    outcome <- if fresh
+      then do
+        outcome <- try (restore (runSource machine run { runPlace = at } scope selected noHandoff))
+        finishStatic graph done outcome
+        either (\(exception :: SomeException) -> throwIO exception) pure outcome
+      else restore (awaitStatic graph done)
+    pure (maybe (Right scope) Left outcome)
+  Nothing -> ioError (userError ("No static run for " ++ slotName source ++ "; regenerate with the SDK effect-codegen command"))
+  where
+    graph = machineGraph machine

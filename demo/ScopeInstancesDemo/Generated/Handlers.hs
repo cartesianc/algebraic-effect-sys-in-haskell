@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 -- 自动生成的编译副本；请修改上级 Handlers.hs 后重新生成。
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
@@ -202,10 +203,7 @@ instance SDK.RawOutputs (Wrap effect method)
 
 runPrepareFiles :: Effects.App [String]
 runPrepareFiles =
-  SDK.runOnce (SDK.Slot 0 "PrepareFiles")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runPrepareFiles" []
-  . SDK.enterHandler (SDK.Slot 0 "PrepareFiles") $
+  SDK.handleFailure $
     call @"PrepareFiles" @"prepareFiles" Effects.prepareFiles
 
 getFileName :: Effects.App Effects.FileName
@@ -239,7 +237,7 @@ openFileSession =
   SDK.runOnce (SDK.Slot 3 "FileSession")
   . SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "openFileSession" []
+  . SDK.atomicScope (SDK.Slot 3 "FileSession") []
   . SDK.openScope (SDK.Slot 3 "FileSession") Effects.ScopeBindingError (Just (() <$ closeFileSession))
   . SDK.enterHandler (SDK.Slot 3 "FileSession") $
     getOpenedFile >> call @"FileSession" @"openSelectedFile" Effects.openSelectedFile
@@ -248,63 +246,48 @@ closeFileSession :: Effects.App [String]
 closeFileSession =
   SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeFileSession" []
+  . SDK.atomicScope (SDK.Slot 3 "FileSession") []
   . SDK.closeScope (SDK.Slot 3 "FileSession") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 3 "FileSession") $
     callClose @"FileSession" @"closeSelectedFile" Effects.closeSelectedFile
 
 runUseFirst :: Effects.App [String]
 runUseFirst =
-  SDK.runOnce (SDK.Slot 4 "UseFirst")
-  . SDK.withErrorPath ["FileSession"]
+  SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runUseFirst" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "FileSession")]
   . SDK.enterHandler (SDK.Slot 4 "UseFirst") $
     getFileName >> openFileSession >> call @"UseFirst" @"checkSelection" Effects.checkSelection
 
 runSelectSecond :: Effects.App [String]
 runSelectSecond =
-  SDK.runOnce (SDK.Slot 5 "SelectSecond")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runSelectSecond" []
-  . SDK.enterHandler (SDK.Slot 5 "SelectSecond") $
+  SDK.handleFailure $
     call @"SelectSecond" @"selectSecond" Effects.selectSecond
 
 runUseSecond :: Effects.App [String]
 runUseSecond =
-  SDK.runOnce (SDK.Slot 6 "UseSecond")
-  . SDK.withErrorPath ["FileSession"]
+  SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runUseSecond" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "FileSession")]
   . SDK.enterHandler (SDK.Slot 6 "UseSecond") $
     getFileName >> openFileSession >> call @"UseSecond" @"checkSelection" Effects.checkSelection
 
 runSelectFirst :: Effects.App [String]
 runSelectFirst =
-  SDK.runOnce (SDK.Slot 7 "SelectFirst")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runSelectFirst" []
-  . SDK.enterHandler (SDK.Slot 7 "SelectFirst") $
+  SDK.handleFailure $
     call @"SelectFirst" @"selectFirst" Effects.selectFirst
 
 runReopenFirst :: Effects.App [String]
 runReopenFirst =
-  SDK.runOnce (SDK.Slot 8 "ReopenFirst")
-  . SDK.withErrorPath ["FileSession"]
+  SDK.withErrorPath ["FileSession"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runReopenFirst" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "FileSession")]
   . SDK.enterHandler (SDK.Slot 8 "ReopenFirst") $
     getFileName >> openFileSession >> call @"ReopenFirst" @"checkSelection" Effects.checkSelection
 
 runCheckJournal :: Effects.App [String]
 runCheckJournal =
-  SDK.runOnce (SDK.Slot 9 "CheckJournal")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runCheckJournal" []
-  . SDK.enterHandler (SDK.Slot 9 "CheckJournal") $
+  SDK.handleFailure $
     call @"CheckJournal" @"checkJournal" Effects.checkJournal
 
 -- SDK 内部：scope 按上游到下游登记，退出时逆序收尾；创建不执行业务方法。

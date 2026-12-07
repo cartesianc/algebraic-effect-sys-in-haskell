@@ -6,30 +6,30 @@ import Framework.Prototype.Catalog (Asset(..), AssetSymbol(..))
 generatedAssets :: [Asset]
 generatedAssets =
   [ Asset
-      { assetType = AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "Beat", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 25, assetColumn = 1}
+      { assetType = AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "Beat", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 26, assetColumn = 1}
       , assetConstructors =
-          [ AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "Beat", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 25, assetColumn = 16}
+          [ AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "Beat", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 26, assetColumn = 16}
           ]
       , assetFields = []
       }
   , Asset
-      { assetType = AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "TemperatureSample", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 21, assetColumn = 1}
+      { assetType = AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "TemperatureSample", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 22, assetColumn = 1}
       , assetConstructors =
-          [ AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "TemperatureSample", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 21, assetColumn = 29}
+          [ AssetSymbol {assetModule = "StreamDemo.Generated.Effects", assetName = "TemperatureSample", assetFile = "demo/StreamDemo/Generated/Effects.hs", assetLine = 22, assetColumn = 29}
           ]
       , assetFields = []
       }
   , Asset
-      { assetType = AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Temperature", assetFile = "demo/StreamDemo/Types.hs", assetLine = 5, assetColumn = 1}
+      { assetType = AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Temperature", assetFile = "demo/StreamDemo/Types.hs", assetLine = 6, assetColumn = 1}
       , assetConstructors =
-          [ AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Temperature", assetFile = "demo/StreamDemo/Types.hs", assetLine = 5, assetColumn = 23}
+          [ AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Temperature", assetFile = "demo/StreamDemo/Types.hs", assetLine = 6, assetColumn = 23}
           ]
       , assetFields = []
       }
   , Asset
-      { assetType = AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Tick", assetFile = "demo/StreamDemo/Types.hs", assetLine = 9, assetColumn = 1}
+      { assetType = AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Tick", assetFile = "demo/StreamDemo/Types.hs", assetLine = 10, assetColumn = 1}
       , assetConstructors =
-          [ AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Tick", assetFile = "demo/StreamDemo/Types.hs", assetLine = 9, assetColumn = 16}
+          [ AssetSymbol {assetModule = "StreamDemo.Types", assetName = "Tick", assetFile = "demo/StreamDemo/Types.hs", assetLine = 10, assetColumn = 16}
           ]
       , assetFields = []
       }

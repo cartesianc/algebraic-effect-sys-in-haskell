@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 -- 自动生成的编译副本；请修改上级 Handlers.hs 后重新生成。
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
@@ -257,10 +258,7 @@ instance SDK.EndsStream (Wrap hooks effect method) where
 
 runAnnounce :: forall hooks. Captured hooks => Effects.App [String]
 runAnnounce =
-  SDK.runOnce (SDK.Slot 0 "Announce")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runAnnounce" []
-  . SDK.enterHandler (SDK.Slot 0 "Announce") $
+  SDK.handleFailure $
     call @hooks @"Announce" @"announce" Effects.announce
 
 getOpenedInput :: forall hooks. Captured hooks => Effects.App Effects.OpenedInput
@@ -281,7 +279,7 @@ openInputSession =
   SDK.runOnce (SDK.Slot 2 "InputSession")
   . SDK.withErrorPath ["InputSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "openInputSession" []
+  . SDK.atomicScope (SDK.Slot 2 "InputSession") []
   . SDK.openScope (SDK.Slot 2 "InputSession") Effects.ScopeBindingError (Just (() <$ closeInputSession @hooks))
   . SDK.enterHandler (SDK.Slot 2 "InputSession") $
     getOpenedInput @hooks >> call @hooks @"InputSession" @"openInput" Effects.openInput
@@ -290,7 +288,7 @@ closeInputSession :: forall hooks. Captured hooks => Effects.App [String]
 closeInputSession =
   SDK.withErrorPath ["InputSession"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeInputSession" []
+  . SDK.atomicScope (SDK.Slot 2 "InputSession") []
   . SDK.closeScope (SDK.Slot 2 "InputSession") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 2 "InputSession") $
     callClose @hooks @"InputSession" @"closeInput" Effects.closeInput
@@ -327,18 +325,14 @@ historyTextLine =
 
 runPrintLine :: forall hooks. Captured hooks => Effects.App [String]
 runPrintLine =
-  SDK.runOnce (SDK.Slot 6 "PrintLine")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runPrintLine" []
-  . SDK.enterHandler (SDK.Slot 6 "PrintLine") $
+  SDK.handleFailure $
     call @hooks @"PrintLine" @"printLine" Effects.printLine
 
 runTextCounter :: forall hooks. Captured hooks => Effects.App [String]
 runTextCounter =
   SDK.runOnce (SDK.Slot 7 "TextCounter")
   . SDK.handleFailure
-  . SDK.atomicHandle "runTextCounter" [((SDK.Slot 8 "CountParser"), () <$ getRunningTotal @hooks)]
-  . SDK.enterHandler (SDK.Slot 7 "TextCounter") $
+  . SDK.atomicHandle (SDK.Slot 7 "TextCounter") [((SDK.Slot 8 "CountParser"), () <$ getRunningTotal @hooks)] $
     call @hooks @"TextCounter" @"countText" Effects.countText
 
 getRunningTotal :: forall hooks. Captured hooks => Effects.App Effects.RunningTotal
@@ -361,18 +355,12 @@ historyRunningTotal =
 
 runShowTotal :: forall hooks. Captured hooks => Effects.App [String]
 runShowTotal =
-  SDK.runOnce (SDK.Slot 9 "ShowTotal")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runShowTotal" []
-  . SDK.enterHandler (SDK.Slot 9 "ShowTotal") $
+  SDK.handleFailure $
     call @hooks @"ShowTotal" @"showTotal" Effects.showTotal
 
 runReport :: forall hooks. Captured hooks => Effects.App [String]
 runReport =
-  SDK.runOnce (SDK.Slot 10 "Report")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runReport" []
-  . SDK.enterHandler (SDK.Slot 10 "Report") $
+  SDK.handleFailure $
     call @hooks @"Report" @"report" Effects.report
 
 -- SDK 内部：scope 按上游到下游登记，退出时逆序收尾；创建不执行业务方法。

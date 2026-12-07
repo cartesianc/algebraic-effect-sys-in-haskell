@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 -- 自动生成的编译副本；请修改上级 Handlers.hs 后重新生成。
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
@@ -351,7 +352,7 @@ openReportScope =
   SDK.runOnce (SDK.Slot 6 "ReportScope")
   . SDK.withErrorPath ["ReportScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "openReportScope" []
+  . SDK.atomicScope (SDK.Slot 6 "ReportScope") []
   . SDK.openScope (SDK.Slot 6 "ReportScope") Effects.ScopeBindingError (Just (() <$ closeReportScope))
   . SDK.enterHandler (SDK.Slot 6 "ReportScope") $
     getOpenedReport >> call @"ReportScope" @"openTextFile" Effects.openTextFile
@@ -360,7 +361,7 @@ closeReportScope :: Effects.App [String]
 closeReportScope =
   SDK.withErrorPath ["ReportScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeReportScope" []
+  . SDK.atomicScope (SDK.Slot 6 "ReportScope") []
   . SDK.closeScope (SDK.Slot 6 "ReportScope") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 6 "ReportScope") $
     callClose @"ReportScope" @"closeTextFile" Effects.closeTextFile
@@ -370,7 +371,7 @@ openReplyScope =
   SDK.runOnce (SDK.Slot 7 "ReplyScope")
   . SDK.withErrorPath ["ReplyScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "openReplyScope" []
+  . SDK.atomicScope (SDK.Slot 7 "ReplyScope") []
   . SDK.openScope (SDK.Slot 7 "ReplyScope") Effects.ScopeBindingError (Just (() <$ closeReplyScope))
   . SDK.enterHandler (SDK.Slot 7 "ReplyScope") $
     getOpenedReply >> call @"ReplyScope" @"openTextFile" Effects.openTextFile
@@ -379,27 +380,23 @@ closeReplyScope :: Effects.App [String]
 closeReplyScope =
   SDK.withErrorPath ["ReplyScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeReplyScope" []
+  . SDK.atomicScope (SDK.Slot 7 "ReplyScope") []
   . SDK.closeScope (SDK.Slot 7 "ReplyScope") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 7 "ReplyScope") $
     callClose @"ReplyScope" @"closeTextFile" Effects.closeTextFile
 
 runWriteReport :: Effects.App [String]
 runWriteReport =
-  SDK.runOnce (SDK.Slot 8 "WriteReport")
-  . SDK.withErrorPath ["ReportScope"]
+  SDK.withErrorPath ["ReportScope"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runWriteReport" []
   . SDK.withScopeDependencies [(SDK.Slot 6 "ReportScope")]
   . SDK.enterHandler (SDK.Slot 8 "WriteReport") $
     openReportScope >> getReportBody >> call @"WriteReport" @"writeText" Effects.writeText
 
 runWriteReply :: Effects.App [String]
 runWriteReply =
-  SDK.runOnce (SDK.Slot 9 "WriteReply")
-  . SDK.withErrorPath ["ReplyScope"]
+  SDK.withErrorPath ["ReplyScope"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runWriteReply" []
   . SDK.withScopeDependencies [(SDK.Slot 7 "ReplyScope")]
   . SDK.enterHandler (SDK.Slot 9 "WriteReply") $
     openReplyScope >> getReplyBody >> call @"WriteReply" @"writeText" Effects.writeText
@@ -407,24 +404,21 @@ runWriteReply =
 runMarkReply :: Effects.App [String]
 runMarkReply =
   SDK.runOnce (SDK.Slot 10 "MarkReply")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runMarkReply" []
-  . SDK.enterHandler (SDK.Slot 10 "MarkReply") $
+  . SDK.handleFailure $
     call @"MarkReply" @"markRead" Effects.markRead
 
 runReadReport :: Effects.App [String]
 runReadReport =
   SDK.runOnce (SDK.Slot 11 "ReadReport")
   . SDK.handleFailure
-  . SDK.atomicHandle "runReadReport" []
-  . SDK.enterHandler (SDK.Slot 11 "ReadReport") $
+  . SDK.atomicHandle (SDK.Slot 11 "ReadReport") [((SDK.Slot 13 "ReportCounter"), () <$ getReportStats)] $
     call @"ReadReport" @"readText" Effects.readText
 
 runReadReply :: Effects.App [String]
 runReadReply =
   SDK.runOnce (SDK.Slot 12 "ReadReply")
   . SDK.handleFailure
-  . SDK.atomicHandle "runReadReply" []
+  . SDK.atomicHandle (SDK.Slot 12 "ReadReply") [((SDK.Slot 14 "ReplyCounter"), () <$ getReplyStats)]
   . SDK.enterHandler (SDK.Slot 12 "ReadReply") $
     runMarkReply >> call @"ReadReply" @"readText" Effects.readText
 
@@ -456,26 +450,20 @@ readReplyStats =
 
 runShowReport :: Effects.App [String]
 runShowReport =
-  SDK.runOnce (SDK.Slot 15 "ShowReport")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runShowReport" []
+  SDK.handleFailure
   . SDK.enterHandler (SDK.Slot 15 "ShowReport") $
-    SDK.producingFor [(SDK.Slot 13 "ReportCounter")] (runReadReport) >> getReportStats >> call @"ShowReport" @"showCount" Effects.showCount
+    SDK.unlessPerformed [(SDK.Slot 13 "ReportCounter")] (SDK.producingFor [(SDK.Slot 13 "ReportCounter")] (runReadReport)) >> getReportStats >> call @"ShowReport" @"showCount" Effects.showCount
 
 runShowReply :: Effects.App [String]
 runShowReply =
-  SDK.runOnce (SDK.Slot 16 "ShowReply")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runShowReply" []
+  SDK.handleFailure
   . SDK.enterHandler (SDK.Slot 16 "ShowReply") $
-    SDK.producingFor [(SDK.Slot 14 "ReplyCounter")] (runReadReply) >> getReplyStats >> call @"ShowReply" @"showCount" Effects.showCount
+    SDK.unlessPerformed [(SDK.Slot 14 "ReplyCounter")] (SDK.producingFor [(SDK.Slot 14 "ReplyCounter")] (runReadReply)) >> getReplyStats >> call @"ShowReply" @"showCount" Effects.showCount
 
 runInspectReport :: Effects.App [String]
 runInspectReport =
   SDK.runOnce (SDK.Slot 17 "InspectReport")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runInspectReport" []
-  . SDK.enterHandler (SDK.Slot 17 "InspectReport") $
+  . SDK.handleFailure $
     call @"InspectReport" @"inspectFile" Effects.inspectFile
 
 getReportEmpty :: Effects.App Effects.ReportEmpty
@@ -506,30 +494,22 @@ readReportText =
 
 runOnBlank :: Effects.App [String]
 runOnBlank =
-  SDK.runOnce (SDK.Slot 20 "OnBlank")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runOnBlank" []
-  . SDK.enterHandler (SDK.Slot 20 "OnBlank") $
+  SDK.handleFailure $
     call @"OnBlank" @"describeBlank" Effects.describeBlank
 
 runOnFilled :: Effects.App [String]
 runOnFilled =
-  SDK.runOnce (SDK.Slot 21 "OnFilled")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runOnFilled" []
-  . SDK.enterHandler (SDK.Slot 21 "OnFilled") $
+  SDK.handleFailure $
     call @"OnFilled" @"describeFilled" Effects.describeFilled
 
 nextFeedA :: Effects.App ()
 nextFeedA =
-  SDK.handleFailure
-  . SDK.enterHandler (SDK.Slot 22 "FeedA") $
+  SDK.handleFailure $
     call @"FeedA" @"nextA" Effects.nextA
 
 nextFeedB :: Effects.App ()
 nextFeedB =
-  SDK.handleFailure
-  . SDK.enterHandler (SDK.Slot 23 "FeedB") $
+  SDK.handleFailure $
     call @"FeedB" @"nextB" Effects.nextB
 
 getLevelA :: Effects.App Effects.LevelA
@@ -570,18 +550,12 @@ historyLevelB =
 
 runShowA :: Effects.App [String]
 runShowA =
-  SDK.runOnce (SDK.Slot 26 "ShowA")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runShowA" []
-  . SDK.enterHandler (SDK.Slot 26 "ShowA") $
+  SDK.handleFailure $
     call @"ShowA" @"showLevel" Effects.showLevel
 
 runShowB :: Effects.App [String]
 runShowB =
-  SDK.runOnce (SDK.Slot 27 "ShowB")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runShowB" []
-  . SDK.enterHandler (SDK.Slot 27 "ShowB") $
+  SDK.handleFailure $
     call @"ShowB" @"showLevel" Effects.showLevel
 
 -- SDK 内部：scope 按上游到下游登记，退出时逆序收尾；创建不执行业务方法。

@@ -61,7 +61,7 @@ generatedPrototype =
                   True
                   False
             , SDK.input = "KeepPageBody"
-            , SDK.demands = [SDK.Demand SDK.RequireAccess "StartURL"]
+            , SDK.demands = []
             }
         , SDK.EffectSpec
             { SDK.name = "PrintPage"
@@ -95,7 +95,7 @@ generatedPrototype =
                   True
                   False
             , SDK.input = "KeepLinkedPageBody"
-            , SDK.demands = [SDK.Demand SDK.RequireAccess "LinkedURL"]
+            , SDK.demands = []
             }
         , SDK.EffectSpec
             { SDK.name = "PrintLinkedPage"
@@ -158,7 +158,6 @@ generatedPrototype =
         , (SDK.effectProto "ExtractPage" SDK.ContextKind "KeepPageBody")
             { SDK.effectMethods =
                 [(SDK.ContextRequest, GetStartPageSummaryGen), (SDK.ContextRequire, ReadStartPageSummaryGen)]
-            , SDK.effectDemands = [SDK.ResolvedDemand SDK.RequireAccess "StartURL" "StartPage"]
             , SDK.effectProduces = Just "StartPageSummary"
             , SDK.effectAnchor = Just "FetchPage"
             , SDK.effectScopes = ["CrawlSession"]
@@ -202,7 +201,6 @@ generatedPrototype =
         , (SDK.effectProto "ExtractLinkedPage" SDK.ContextKind "KeepLinkedPageBody")
             { SDK.effectMethods =
                 [(SDK.ContextRequest, GetLinkedPageSummaryGen), (SDK.ContextRequire, ReadLinkedPageSummaryGen)]
-            , SDK.effectDemands = [SDK.ResolvedDemand SDK.RequireAccess "LinkedURL" "LinkedPage"]
             , SDK.effectProduces = Just "LinkedPageSummary"
             , SDK.effectAnchor = Just "FetchLinkedPage"
             , SDK.effectScopes = ["CrawlSession"]
@@ -250,22 +248,25 @@ generatedPrototype =
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [ SDK.Call OpenCrawlSessionGen
-                , SDK.Call GetStartURLGen
-                , SDK.Call ReadStartURLGen
-                , SDK.Call ReadCrawlSessionInfoGen
+                [ SDK.Sequence
+                    [ SDK.Call SDK.Invoke OpenCrawlSessionGen
+                    , SDK.Call SDK.Invoke GetStartURLGen
+                    , SDK.Call SDK.ReadCurrent ReadStartURLGen
+                    , SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen
+                    ]
+                , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
                 ]
             )
         , SDK.MethodDefinition
             RunKeepPageBodyGen
             RunKeepPageBodyGen
             SDK.HandlerMethod
-            (SDK.Call RunFetchPageGen)
+            (SDK.Call SDK.ReadOutput RunFetchPageGen)
         , SDK.MethodDefinition
             GetStartPageSummaryGen
             GetStartPageSummaryGen
             SDK.ContextRequest
-            (SDK.Sequence [SDK.Call RunKeepPageBodyGen, SDK.Call ReadStartURLGen])
+            (SDK.Call SDK.ReadOutput RunKeepPageBodyGen)
         , SDK.MethodDefinition ReadStartPageSummaryGen GetStartPageSummaryGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             RunPrintPageGen
@@ -273,7 +274,10 @@ generatedPrototype =
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [SDK.Call RunFetchPageGen, SDK.Call GetStartPageSummaryGen, SDK.Call ReadStartPageSummaryGen]
+                [ SDK.Call SDK.Invoke RunFetchPageGen
+                , SDK.Call SDK.Invoke GetStartPageSummaryGen
+                , SDK.Call SDK.ReadCurrent ReadStartPageSummaryGen
+                ]
             )
         , SDK.MethodDefinition
             RunFetchLinkedPageGen
@@ -281,22 +285,25 @@ generatedPrototype =
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [ SDK.Call OpenCrawlSessionGen
-                , SDK.Call GetLinkedURLGen
-                , SDK.Call ReadLinkedURLGen
-                , SDK.Call ReadCrawlSessionInfoGen
+                [ SDK.Sequence
+                    [ SDK.Call SDK.Invoke OpenCrawlSessionGen
+                    , SDK.Call SDK.Invoke GetLinkedURLGen
+                    , SDK.Call SDK.ReadCurrent ReadLinkedURLGen
+                    , SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen
+                    ]
+                , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
                 ]
             )
         , SDK.MethodDefinition
             RunKeepLinkedPageBodyGen
             RunKeepLinkedPageBodyGen
             SDK.HandlerMethod
-            (SDK.Call RunFetchLinkedPageGen)
+            (SDK.Call SDK.ReadOutput RunFetchLinkedPageGen)
         , SDK.MethodDefinition
             GetLinkedPageSummaryGen
             GetLinkedPageSummaryGen
             SDK.ContextRequest
-            (SDK.Sequence [SDK.Call RunKeepLinkedPageBodyGen, SDK.Call ReadLinkedURLGen])
+            (SDK.Call SDK.ReadOutput RunKeepLinkedPageBodyGen)
         , SDK.MethodDefinition ReadLinkedPageSummaryGen GetLinkedPageSummaryGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             RunPrintLinkedPageGen
@@ -304,9 +311,9 @@ generatedPrototype =
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [ SDK.Call RunFetchLinkedPageGen
-                , SDK.Call GetLinkedPageSummaryGen
-                , SDK.Call ReadLinkedPageSummaryGen
+                [ SDK.Call SDK.Invoke RunFetchLinkedPageGen
+                , SDK.Call SDK.Invoke GetLinkedPageSummaryGen
+                , SDK.Call SDK.ReadCurrent ReadLinkedPageSummaryGen
                 ]
             )
         , SDK.MethodDefinition GetCrawlSessionInfoGen GetCrawlSessionInfoGen SDK.ContextRequest SDK.Empty
@@ -315,12 +322,15 @@ generatedPrototype =
             OpenCrawlSessionGen
             OpenCrawlSessionGen
             SDK.ScopeOpen
-            (SDK.Sequence [SDK.Call GetCrawlSessionInfoGen, SDK.Call ReadCrawlSessionInfoGen])
+            (
+              SDK.Sequence
+                [SDK.Call SDK.Invoke GetCrawlSessionInfoGen, SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen]
+            )
         , SDK.MethodDefinition
             CloseCrawlSessionGen
             OpenCrawlSessionGen
             SDK.ScopeClose
-            (SDK.Call ReadCrawlSessionInfoGen)
+            (SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen)
         ]
     , SDK.protoWorkflow =
         SDK.ChainAt
@@ -409,6 +419,8 @@ generatedPrototype =
                 , ReadCrawlSessionInfoGen
                 , GetStartURLGen
                 , ReadStartURLGen
+                , GetStartPageSummaryGen
+                , RunKeepPageBodyGen
                 ]
             }
         , SDK.ChainDefinition
@@ -423,6 +435,7 @@ generatedPrototype =
                 , ReadCrawlSessionInfoGen
                 , GetStartURLGen
                 , ReadStartURLGen
+                , GetStartPageSummaryGen
                 ]
             }
         , SDK.ChainDefinition
@@ -474,6 +487,8 @@ generatedPrototype =
                 , ReadCrawlSessionInfoGen
                 , GetLinkedURLGen
                 , ReadLinkedURLGen
+                , GetLinkedPageSummaryGen
+                , RunKeepLinkedPageBodyGen
                 ]
             }
         , SDK.ChainDefinition
@@ -488,6 +503,7 @@ generatedPrototype =
                 , ReadCrawlSessionInfoGen
                 , GetLinkedURLGen
                 , ReadLinkedURLGen
+                , GetLinkedPageSummaryGen
                 ]
             }
         , SDK.ChainDefinition
@@ -556,7 +572,10 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [SDK.Call RunFetchPageGen, SDK.Call GetStartPageSummaryGen, SDK.Call ReadStartPageSummaryGen]
+                      [ SDK.Call SDK.Invoke RunFetchPageGen
+                      , SDK.Call SDK.Invoke GetStartPageSummaryGen
+                      , SDK.Call SDK.ReadCurrent ReadStartPageSummaryGen
+                      ]
                   )
               , SDK.MethodDefinition
                   RunFetchPageGen
@@ -564,17 +583,23 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [ SDK.Call OpenCrawlSessionGen
-                      , SDK.Call GetStartURLGen
-                      , SDK.Call ReadStartURLGen
-                      , SDK.Call ReadCrawlSessionInfoGen
+                      [ SDK.Sequence
+                          [ SDK.Call SDK.Invoke OpenCrawlSessionGen
+                          , SDK.Call SDK.Invoke GetStartURLGen
+                          , SDK.Call SDK.ReadCurrent ReadStartURLGen
+                          , SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen
+                          ]
+                      , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
                       ]
                   )
               , SDK.MethodDefinition
                   OpenCrawlSessionGen
                   OpenCrawlSessionGen
                   SDK.ScopeOpen
-                  (SDK.Sequence [SDK.Call GetCrawlSessionInfoGen, SDK.Call ReadCrawlSessionInfoGen])
+                  (
+                    SDK.Sequence
+                      [SDK.Call SDK.Invoke GetCrawlSessionInfoGen, SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen]
+                  )
               , SDK.MethodDefinition GetCrawlSessionInfoGen GetCrawlSessionInfoGen SDK.ContextRequest SDK.Empty
               , SDK.MethodDefinition ReadCrawlSessionInfoGen GetCrawlSessionInfoGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition GetStartURLGen GetStartURLGen SDK.ContextRequest SDK.Empty
@@ -583,12 +608,12 @@ generatedPrototype =
                   GetStartPageSummaryGen
                   GetStartPageSummaryGen
                   SDK.ContextRequest
-                  (SDK.Sequence [SDK.Call RunKeepPageBodyGen, SDK.Call ReadStartURLGen])
+                  (SDK.Call SDK.ReadOutput RunKeepPageBodyGen)
               , SDK.MethodDefinition
                   RunKeepPageBodyGen
                   RunKeepPageBodyGen
                   SDK.HandlerMethod
-                  (SDK.Call RunFetchPageGen)
+                  (SDK.Call SDK.ReadOutput RunFetchPageGen)
               , SDK.MethodDefinition ReadStartPageSummaryGen GetStartPageSummaryGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition
                   RunPrintLinkedPageGen
@@ -596,9 +621,9 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [ SDK.Call RunFetchLinkedPageGen
-                      , SDK.Call GetLinkedPageSummaryGen
-                      , SDK.Call ReadLinkedPageSummaryGen
+                      [ SDK.Call SDK.Invoke RunFetchLinkedPageGen
+                      , SDK.Call SDK.Invoke GetLinkedPageSummaryGen
+                      , SDK.Call SDK.ReadCurrent ReadLinkedPageSummaryGen
                       ]
                   )
               , SDK.MethodDefinition
@@ -607,10 +632,13 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [ SDK.Call OpenCrawlSessionGen
-                      , SDK.Call GetLinkedURLGen
-                      , SDK.Call ReadLinkedURLGen
-                      , SDK.Call ReadCrawlSessionInfoGen
+                      [ SDK.Sequence
+                          [ SDK.Call SDK.Invoke OpenCrawlSessionGen
+                          , SDK.Call SDK.Invoke GetLinkedURLGen
+                          , SDK.Call SDK.ReadCurrent ReadLinkedURLGen
+                          , SDK.Call SDK.ReadCurrent ReadCrawlSessionInfoGen
+                          ]
+                      , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
                       ]
                   )
               , SDK.MethodDefinition GetLinkedURLGen GetLinkedURLGen SDK.ContextRequest SDK.Empty
@@ -619,12 +647,12 @@ generatedPrototype =
                   GetLinkedPageSummaryGen
                   GetLinkedPageSummaryGen
                   SDK.ContextRequest
-                  (SDK.Sequence [SDK.Call RunKeepLinkedPageBodyGen, SDK.Call ReadLinkedURLGen])
+                  (SDK.Call SDK.ReadOutput RunKeepLinkedPageBodyGen)
               , SDK.MethodDefinition
                   RunKeepLinkedPageBodyGen
                   RunKeepLinkedPageBodyGen
                   SDK.HandlerMethod
-                  (SDK.Call RunFetchLinkedPageGen)
+                  (SDK.Call SDK.ReadOutput RunFetchLinkedPageGen)
               , SDK.MethodDefinition ReadLinkedPageSummaryGen GetLinkedPageSummaryGen SDK.ContextRequire SDK.Empty
               ]
           , SDK.graphRoots = [RunPrintPageGen, RunPrintLinkedPageGen]
@@ -639,7 +667,6 @@ generatedPrototype =
               , (OpenCrawlSessionGen, GetCrawlSessionInfoGen)
               , (OpenCrawlSessionGen, ReadCrawlSessionInfoGen)
               , (GetStartPageSummaryGen, RunKeepPageBodyGen)
-              , (GetStartPageSummaryGen, ReadStartURLGen)
               , (RunKeepPageBodyGen, RunFetchPageGen)
               , (RunPrintLinkedPageGen, RunFetchLinkedPageGen)
               , (RunPrintLinkedPageGen, GetLinkedPageSummaryGen)
@@ -649,7 +676,6 @@ generatedPrototype =
               , (RunFetchLinkedPageGen, ReadLinkedURLGen)
               , (RunFetchLinkedPageGen, ReadCrawlSessionInfoGen)
               , (GetLinkedPageSummaryGen, RunKeepLinkedPageBodyGen)
-              , (GetLinkedPageSummaryGen, ReadLinkedURLGen)
               , (RunKeepLinkedPageBodyGen, RunFetchLinkedPageGen)
               ]
           , SDK.graphScopes = [OpenCrawlSessionGen]

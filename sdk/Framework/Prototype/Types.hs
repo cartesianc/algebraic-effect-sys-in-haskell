@@ -75,6 +75,9 @@ data EffectProto method = EffectProto
   , effectContinuous :: Bool
   -- 持续资产有 handler 以 stream @T 读取 x:xs：会话从开头保留全部交付。由方法体形状决定，声明不写。
   , effectHistory :: Bool
+  -- behavior：Context 挂在 Stream 下而声明 stream = False。照常由 Stream 来源驱动（effectContinuous），
+  -- 与上一次回调的值相等时不回调；lifelong 内以 requests 订阅，不能被 streams 订阅。
+  , effectSampled :: Bool
   } deriving (Eq, Show, Read, Functor, Generic, NFData)
 
 -- 只有名字、类别与 Input 的 effect 原型：其余列表为空、Maybe 为 Nothing、非持续。
@@ -85,7 +88,7 @@ effectProto name kind input = EffectProto
   , effectMethods = [], effectDemands = [], effectProduces = Nothing
   , effectAnchor = Nothing, effectScopes = [], effectErrorScope = Nothing, effectInputChain = []
   , effectScopeParents = [], effectOpeningInputs = [], effectNearestScopes = [], effectResource = Nothing
-  , effectContextDependencies = [], effectContinuous = False, effectHistory = False
+  , effectContextDependencies = [], effectContinuous = False, effectHistory = False, effectSampled = False
   }
 
 data WorkflowTree
@@ -122,7 +125,8 @@ data SessionProto = SessionProto
 -- 持续资产的生产方式，由注册与本 lifelong 的实际挂载共同决定。
 -- Receive：直接 input 是 Stream，记它的注册名；两步挂载依次为 Stream 单步与 parser。
 -- Derive：Input 链上有 streams demand，记驱动它的持续资产；上游每交付一条，一步挂载（parser 及其 Input 链）执行一次。
--- ReuseOutput：原子句柄已由这些 AST 入口执行；parser 沿用本次输出，只登记交付会话，不另建执行挂载。
+-- ReuseOutput：原子句柄已由这些 AST 入口执行；挂接的 parser 读同一次输出发布，不另建执行挂载。
+-- event 订阅的普通资产不是持续资产，没有生产方式：它的回调直接接在锚点的输出联立后面。
 data BootPlan = Receive String | Derive String | ReuseOutput [NodeId]
   deriving (Eq, Show, Read, Generic, NFData)
 

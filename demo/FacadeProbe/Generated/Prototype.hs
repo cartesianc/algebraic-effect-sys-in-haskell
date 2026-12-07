@@ -451,44 +451,44 @@ generatedPrototype =
             GetOpenedReportGen
             GetOpenedReportGen
             SDK.ContextRequest
-            (SDK.Sequence [SDK.Call GetReportPathGen, SDK.Call ReadReportPathGen])
+            (SDK.Sequence [SDK.Call SDK.Invoke GetReportPathGen, SDK.Call SDK.ReadCurrent ReadReportPathGen])
         , SDK.MethodDefinition ReadOpenedReportGen GetOpenedReportGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             GetOpenedReplyGen
             GetOpenedReplyGen
             SDK.ContextRequest
-            (SDK.Sequence [SDK.Call GetReplyPathGen, SDK.Call ReadReplyPathGen])
+            (SDK.Sequence [SDK.Call SDK.Invoke GetReplyPathGen, SDK.Call SDK.ReadCurrent ReadReplyPathGen])
         , SDK.MethodDefinition ReadOpenedReplyGen GetOpenedReplyGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             OpenReportScopeGen
             OpenReportScopeGen
             SDK.ScopeOpen
-            (SDK.Sequence [SDK.Call GetOpenedReportGen, SDK.Call ReadOpenedReportGen])
+            (SDK.Sequence [SDK.Call SDK.Invoke GetOpenedReportGen, SDK.Call SDK.ReadCurrent ReadOpenedReportGen])
         , SDK.MethodDefinition
             CloseReportScopeGen
             OpenReportScopeGen
             SDK.ScopeClose
-            (SDK.Call ReadOpenedReportGen)
+            (SDK.Call SDK.ReadCurrent ReadOpenedReportGen)
         , SDK.MethodDefinition
             OpenReplyScopeGen
             OpenReplyScopeGen
             SDK.ScopeOpen
-            (SDK.Sequence [SDK.Call GetOpenedReplyGen, SDK.Call ReadOpenedReplyGen])
+            (SDK.Sequence [SDK.Call SDK.Invoke GetOpenedReplyGen, SDK.Call SDK.ReadCurrent ReadOpenedReplyGen])
         , SDK.MethodDefinition
             CloseReplyScopeGen
             OpenReplyScopeGen
             SDK.ScopeClose
-            (SDK.Call ReadOpenedReplyGen)
+            (SDK.Call SDK.ReadCurrent ReadOpenedReplyGen)
         , SDK.MethodDefinition
             RunWriteReportGen
             RunWriteReportGen
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [ SDK.Call OpenReportScopeGen
-                , SDK.Call GetReportBodyGen
-                , SDK.Call ReadOpenedReportGen
-                , SDK.Call ReadReportBodyGen
+                [ SDK.Call SDK.Invoke OpenReportScopeGen
+                , SDK.Call SDK.Invoke GetReportBodyGen
+                , SDK.Call SDK.ReadCurrent ReadOpenedReportGen
+                , SDK.Call SDK.ReadCurrent ReadReportBodyGen
                 ]
             )
         , SDK.MethodDefinition
@@ -497,10 +497,10 @@ generatedPrototype =
             SDK.HandlerMethod
             (
               SDK.Sequence
-                [ SDK.Call OpenReplyScopeGen
-                , SDK.Call GetReplyBodyGen
-                , SDK.Call ReadOpenedReplyGen
-                , SDK.Call ReadReplyBodyGen
+                [ SDK.Call SDK.Invoke OpenReplyScopeGen
+                , SDK.Call SDK.Invoke GetReplyBodyGen
+                , SDK.Call SDK.ReadCurrent ReadOpenedReplyGen
+                , SDK.Call SDK.ReadCurrent ReadReplyBodyGen
                 ]
             )
         , SDK.MethodDefinition RunMarkReplyGen RunMarkReplyGen SDK.HandlerMethod SDK.Empty
@@ -508,65 +508,93 @@ generatedPrototype =
             RunReadReportGen
             RunReadReportGen
             SDK.HandlerMethod
-            (SDK.Call ReadReportPathGen)
+            (
+              SDK.Sequence
+                [SDK.Call SDK.ReadCurrent ReadReportPathGen, SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]]
+            )
         , SDK.MethodDefinition
             RunReadReplyGen
             RunReadReplyGen
             SDK.HandlerMethod
-            (SDK.Sequence [SDK.Call RunMarkReplyGen, SDK.Call ReadReplyPathGen])
+            (
+              SDK.Sequence
+                [ SDK.Sequence [SDK.Call SDK.Invoke RunMarkReplyGen, SDK.Call SDK.ReadCurrent ReadReplyPathGen]
+                , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
+                ]
+            )
         , SDK.MethodDefinition
             GetReportStatsGen
             GetReportStatsGen
             SDK.ContextRequest
-            (SDK.Call RunReadReportGen)
+            (SDK.Call SDK.ReadOutput RunReadReportGen)
         , SDK.MethodDefinition ReadReportStatsGen GetReportStatsGen SDK.ContextRequire SDK.Empty
-        , SDK.MethodDefinition GetReplyStatsGen GetReplyStatsGen SDK.ContextRequest (SDK.Call RunReadReplyGen)
+        , SDK.MethodDefinition
+            GetReplyStatsGen
+            GetReplyStatsGen
+            SDK.ContextRequest
+            (SDK.Call SDK.ReadOutput RunReadReplyGen)
         , SDK.MethodDefinition ReadReplyStatsGen GetReplyStatsGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             RunShowReportGen
             RunShowReportGen
             SDK.HandlerMethod
-            (SDK.Sequence [SDK.Call RunReadReportGen, SDK.Call GetReportStatsGen, SDK.Call ReadReportStatsGen])
+            (
+              SDK.Sequence
+                [ SDK.Call SDK.Invoke RunReadReportGen
+                , SDK.Call SDK.Invoke GetReportStatsGen
+                , SDK.Call SDK.ReadCurrent ReadReportStatsGen
+                ]
+            )
         , SDK.MethodDefinition
             RunShowReplyGen
             RunShowReplyGen
             SDK.HandlerMethod
-            (SDK.Sequence [SDK.Call RunReadReplyGen, SDK.Call GetReplyStatsGen, SDK.Call ReadReplyStatsGen])
+            (
+              SDK.Sequence
+                [ SDK.Call SDK.Invoke RunReadReplyGen
+                , SDK.Call SDK.Invoke GetReplyStatsGen
+                , SDK.Call SDK.ReadCurrent ReadReplyStatsGen
+                ]
+            )
         , SDK.MethodDefinition
             RunInspectReportGen
             RunInspectReportGen
             SDK.HandlerMethod
-            (SDK.Call ReadReportPathGen)
+            (SDK.Call SDK.ReadCurrent ReadReportPathGen)
         , SDK.MethodDefinition
             GetReportEmptyGen
             GetReportEmptyGen
             SDK.ContextRequest
-            (SDK.Call RunInspectReportGen)
+            (SDK.Call SDK.ReadOutput RunInspectReportGen)
         , SDK.MethodDefinition ReadReportEmptyGen GetReportEmptyGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             GetReportTextGen
             GetReportTextGen
             SDK.ContextRequest
-            (SDK.Call RunInspectReportGen)
+            (SDK.Call SDK.ReadOutput RunInspectReportGen)
         , SDK.MethodDefinition ReadReportTextGen GetReportTextGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition RunOnBlankGen RunOnBlankGen SDK.HandlerMethod SDK.Empty
-        , SDK.MethodDefinition RunOnFilledGen RunOnFilledGen SDK.HandlerMethod (SDK.Call ReadReportTextGen)
+        , SDK.MethodDefinition
+            RunOnFilledGen
+            RunOnFilledGen
+            SDK.HandlerMethod
+            (SDK.Call SDK.ReadCurrent ReadReportTextGen)
         , SDK.MethodDefinition NextFeedAGen NextFeedAGen SDK.StreamHandler SDK.Empty
         , SDK.MethodDefinition NextFeedBGen NextFeedBGen SDK.StreamHandler SDK.Empty
-        , SDK.MethodDefinition GetLevelAGen GetLevelAGen SDK.ContextStream (SDK.Call NextFeedAGen)
+        , SDK.MethodDefinition GetLevelAGen GetLevelAGen SDK.ContextStream (SDK.Call SDK.Deliver NextFeedAGen)
         , SDK.MethodDefinition StreamLevelAGen GetLevelAGen SDK.ContextRequire SDK.Empty
-        , SDK.MethodDefinition GetLevelBGen GetLevelBGen SDK.ContextStream (SDK.Call NextFeedBGen)
+        , SDK.MethodDefinition GetLevelBGen GetLevelBGen SDK.ContextStream (SDK.Call SDK.Deliver NextFeedBGen)
         , SDK.MethodDefinition StreamLevelBGen GetLevelBGen SDK.ContextRequire SDK.Empty
         , SDK.MethodDefinition
             RunShowAGen
             RunShowAGen
             SDK.HandlerMethod
-            (SDK.Sequence [SDK.Call StreamLevelAGen, SDK.Call StreamLevelAGen])
+            (SDK.Sequence [SDK.Call SDK.ReadCurrent StreamLevelAGen, SDK.Call SDK.ReadHistory StreamLevelAGen])
         , SDK.MethodDefinition
             RunShowBGen
             RunShowBGen
             SDK.HandlerMethod
-            (SDK.Sequence [SDK.Call StreamLevelBGen, SDK.Call StreamLevelBGen])
+            (SDK.Sequence [SDK.Call SDK.ReadCurrent StreamLevelBGen, SDK.Call SDK.ReadHistory StreamLevelBGen])
         ]
     , SDK.protoWorkflow =
         SDK.ChainAt
@@ -590,28 +618,42 @@ generatedPrototype =
               [ SDK.NodeAt [3,0] "OnBlank"
               , SDK.NodeAt [3,1] "OnFilled"
               ]
-          , SDK.LifelongAt
+          , SDK.ParallelAt
               [4]
-              (
-                SDK.LifelongProto
-                  { SDK.lifelongUnits = [[4,0],[4,1]]
-                  , SDK.lifelongSubscriptions = [([4,0],"LevelA"),([4,1],"LevelB")]
-                  , SDK.lifelongSessions =
-                      [ SDK.SessionProto
-                          { SDK.sessionAsset = "LevelA"
-                          , SDK.sessionPlan = SDK.Receive "FeedA"
-                          , SDK.sessionMounts = [[4,-1,0,0],[4,-1,0,1]]
-                          }
-                      , SDK.SessionProto
-                          { SDK.sessionAsset = "LevelB"
-                          , SDK.sessionPlan = SDK.Receive "FeedB"
-                          , SDK.sessionMounts = [[4,-1,1,0],[4,-1,1,1]]
-                          }
-                      ]
-                  }
-              )
-              [ SDK.NodeAt [4,0] "ShowA"
-              , SDK.NodeAt [4,1] "ShowB"
+              [ SDK.LifelongAt
+                  [4,0]
+                  (
+                    SDK.LifelongProto
+                      { SDK.lifelongUnits = [[4,0,0]]
+                      , SDK.lifelongSubscriptions = [([4,0,0],"LevelA")]
+                      , SDK.lifelongSessions =
+                          [ SDK.SessionProto
+                              { SDK.sessionAsset = "LevelA"
+                              , SDK.sessionPlan = SDK.Receive "FeedA"
+                              , SDK.sessionMounts = [[4,0,-1,0,0],[4,0,-1,0,1]]
+                              }
+                          ]
+                      }
+                  )
+                  [ SDK.NodeAt [4,0,0] "ShowA"
+                  ]
+              , SDK.LifelongAt
+                  [4,1]
+                  (
+                    SDK.LifelongProto
+                      { SDK.lifelongUnits = [[4,1,0]]
+                      , SDK.lifelongSubscriptions = [([4,1,0],"LevelB")]
+                      , SDK.lifelongSessions =
+                          [ SDK.SessionProto
+                              { SDK.sessionAsset = "LevelB"
+                              , SDK.sessionPlan = SDK.Receive "FeedB"
+                              , SDK.sessionMounts = [[4,1,-1,0,0],[4,1,-1,0,1]]
+                              }
+                          ]
+                      }
+                  )
+                  [ SDK.NodeAt [4,1,0] "ShowB"
+                  ]
               ]
           , SDK.NodeAt [5] "ReplyScope"
           ]
@@ -715,7 +757,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,0]
+            { SDK.chainNode = [4,0,0]
             , SDK.chainRole = SDK.NodeChain
             , SDK.chainTerminal = "ShowA"
             , SDK.chainEntry = RunShowAGen
@@ -725,7 +767,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,1]
+            { SDK.chainNode = [4,1,0]
             , SDK.chainRole = SDK.NodeChain
             , SDK.chainTerminal = "ShowB"
             , SDK.chainEntry = RunShowBGen
@@ -756,7 +798,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,-1,0,0]
+            { SDK.chainNode = [4,0,-1,0,0]
             , SDK.chainRole = SDK.SessionChain
             , SDK.chainTerminal = "LevelA"
             , SDK.chainEntry = NextFeedAGen
@@ -766,7 +808,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,-1,0,1]
+            { SDK.chainNode = [4,0,-1,0,1]
             , SDK.chainRole = SDK.SessionChain
             , SDK.chainTerminal = "LevelA"
             , SDK.chainEntry = GetLevelAGen
@@ -776,7 +818,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,-1,1,0]
+            { SDK.chainNode = [4,1,-1,0,0]
             , SDK.chainRole = SDK.SessionChain
             , SDK.chainTerminal = "LevelB"
             , SDK.chainEntry = NextFeedBGen
@@ -786,7 +828,7 @@ generatedPrototype =
             , SDK.chainScopePaths = [[]]
             }
         , SDK.ChainProto
-            { SDK.chainNode = [4,-1,1,1]
+            { SDK.chainNode = [4,1,-1,0,1]
             , SDK.chainRole = SDK.SessionChain
             , SDK.chainTerminal = "LevelB"
             , SDK.chainEntry = GetLevelBGen
@@ -963,13 +1005,13 @@ generatedPrototype =
             { SDK.definitionKind = SDK.OriginChain
             , SDK.definitionEffect = "ReadReport"
             , SDK.definitionEntry = RunReadReportGen
-            , SDK.definitionReaches = [RunReadReportGen, ReadReportPathGen]
+            , SDK.definitionReaches = [RunReadReportGen, ReadReportPathGen, GetReportStatsGen]
             }
         , SDK.ChainDefinition
             { SDK.definitionKind = SDK.OriginChain
             , SDK.definitionEffect = "ReadReply"
             , SDK.definitionEntry = RunReadReplyGen
-            , SDK.definitionReaches = [RunReadReplyGen, RunMarkReplyGen, ReadReplyPathGen]
+            , SDK.definitionReaches = [RunReadReplyGen, RunMarkReplyGen, ReadReplyPathGen, GetReplyStatsGen]
             }
         , SDK.ChainDefinition
             { SDK.definitionKind = SDK.ContextChain
@@ -1115,22 +1157,22 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [ SDK.Call OpenReportScopeGen
-                      , SDK.Call GetReportBodyGen
-                      , SDK.Call ReadOpenedReportGen
-                      , SDK.Call ReadReportBodyGen
+                      [ SDK.Call SDK.Invoke OpenReportScopeGen
+                      , SDK.Call SDK.Invoke GetReportBodyGen
+                      , SDK.Call SDK.ReadCurrent ReadOpenedReportGen
+                      , SDK.Call SDK.ReadCurrent ReadReportBodyGen
                       ]
                   )
               , SDK.MethodDefinition
                   OpenReportScopeGen
                   OpenReportScopeGen
                   SDK.ScopeOpen
-                  (SDK.Sequence [SDK.Call GetOpenedReportGen, SDK.Call ReadOpenedReportGen])
+                  (SDK.Sequence [SDK.Call SDK.Invoke GetOpenedReportGen, SDK.Call SDK.ReadCurrent ReadOpenedReportGen])
               , SDK.MethodDefinition
                   GetOpenedReportGen
                   GetOpenedReportGen
                   SDK.ContextRequest
-                  (SDK.Sequence [SDK.Call GetReportPathGen, SDK.Call ReadReportPathGen])
+                  (SDK.Sequence [SDK.Call SDK.Invoke GetReportPathGen, SDK.Call SDK.ReadCurrent ReadReportPathGen])
               , SDK.MethodDefinition GetReportPathGen GetReportPathGen SDK.ContextRequest SDK.Empty
               , SDK.MethodDefinition ReadReportPathGen GetReportPathGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition ReadOpenedReportGen GetOpenedReportGen SDK.ContextRequire SDK.Empty
@@ -1142,22 +1184,22 @@ generatedPrototype =
                   SDK.HandlerMethod
                   (
                     SDK.Sequence
-                      [ SDK.Call OpenReplyScopeGen
-                      , SDK.Call GetReplyBodyGen
-                      , SDK.Call ReadOpenedReplyGen
-                      , SDK.Call ReadReplyBodyGen
+                      [ SDK.Call SDK.Invoke OpenReplyScopeGen
+                      , SDK.Call SDK.Invoke GetReplyBodyGen
+                      , SDK.Call SDK.ReadCurrent ReadOpenedReplyGen
+                      , SDK.Call SDK.ReadCurrent ReadReplyBodyGen
                       ]
                   )
               , SDK.MethodDefinition
                   OpenReplyScopeGen
                   OpenReplyScopeGen
                   SDK.ScopeOpen
-                  (SDK.Sequence [SDK.Call GetOpenedReplyGen, SDK.Call ReadOpenedReplyGen])
+                  (SDK.Sequence [SDK.Call SDK.Invoke GetOpenedReplyGen, SDK.Call SDK.ReadCurrent ReadOpenedReplyGen])
               , SDK.MethodDefinition
                   GetOpenedReplyGen
                   GetOpenedReplyGen
                   SDK.ContextRequest
-                  (SDK.Sequence [SDK.Call GetReplyPathGen, SDK.Call ReadReplyPathGen])
+                  (SDK.Sequence [SDK.Call SDK.Invoke GetReplyPathGen, SDK.Call SDK.ReadCurrent ReadReplyPathGen])
               , SDK.MethodDefinition GetReplyPathGen GetReplyPathGen SDK.ContextRequest SDK.Empty
               , SDK.MethodDefinition ReadReplyPathGen GetReplyPathGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition ReadOpenedReplyGen GetOpenedReplyGen SDK.ContextRequire SDK.Empty
@@ -1167,55 +1209,83 @@ generatedPrototype =
                   RunShowReportGen
                   RunShowReportGen
                   SDK.HandlerMethod
-                  (SDK.Sequence [SDK.Call RunReadReportGen, SDK.Call GetReportStatsGen, SDK.Call ReadReportStatsGen])
+                  (
+                    SDK.Sequence
+                      [ SDK.Call SDK.Invoke RunReadReportGen
+                      , SDK.Call SDK.Invoke GetReportStatsGen
+                      , SDK.Call SDK.ReadCurrent ReadReportStatsGen
+                      ]
+                  )
               , SDK.MethodDefinition
                   RunReadReportGen
                   RunReadReportGen
                   SDK.HandlerMethod
-                  (SDK.Call ReadReportPathGen)
+                  (
+                    SDK.Sequence
+                      [SDK.Call SDK.ReadCurrent ReadReportPathGen, SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]]
+                  )
               , SDK.MethodDefinition
                   GetReportStatsGen
                   GetReportStatsGen
                   SDK.ContextRequest
-                  (SDK.Call RunReadReportGen)
+                  (SDK.Call SDK.ReadOutput RunReadReportGen)
               , SDK.MethodDefinition ReadReportStatsGen GetReportStatsGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition
                   RunShowReplyGen
                   RunShowReplyGen
                   SDK.HandlerMethod
-                  (SDK.Sequence [SDK.Call RunReadReplyGen, SDK.Call GetReplyStatsGen, SDK.Call ReadReplyStatsGen])
+                  (
+                    SDK.Sequence
+                      [ SDK.Call SDK.Invoke RunReadReplyGen
+                      , SDK.Call SDK.Invoke GetReplyStatsGen
+                      , SDK.Call SDK.ReadCurrent ReadReplyStatsGen
+                      ]
+                  )
               , SDK.MethodDefinition
                   RunReadReplyGen
                   RunReadReplyGen
                   SDK.HandlerMethod
-                  (SDK.Sequence [SDK.Call RunMarkReplyGen, SDK.Call ReadReplyPathGen])
+                  (
+                    SDK.Sequence
+                      [ SDK.Sequence [SDK.Call SDK.Invoke RunMarkReplyGen, SDK.Call SDK.ReadCurrent ReadReplyPathGen]
+                      , SDK.Choice [SDK.Empty, SDK.Sequence [SDK.Empty]]
+                      ]
+                  )
               , SDK.MethodDefinition RunMarkReplyGen RunMarkReplyGen SDK.HandlerMethod SDK.Empty
-              , SDK.MethodDefinition GetReplyStatsGen GetReplyStatsGen SDK.ContextRequest (SDK.Call RunReadReplyGen)
+              , SDK.MethodDefinition
+                  GetReplyStatsGen
+                  GetReplyStatsGen
+                  SDK.ContextRequest
+                  (SDK.Call SDK.ReadOutput RunReadReplyGen)
               , SDK.MethodDefinition ReadReplyStatsGen GetReplyStatsGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition RunOnBlankGen RunOnBlankGen SDK.HandlerMethod SDK.Empty
-              , SDK.MethodDefinition RunOnFilledGen RunOnFilledGen SDK.HandlerMethod (SDK.Call ReadReportTextGen)
+              , SDK.MethodDefinition
+                  RunOnFilledGen
+                  RunOnFilledGen
+                  SDK.HandlerMethod
+                  (SDK.Call SDK.ReadCurrent ReadReportTextGen)
               , SDK.MethodDefinition ReadReportTextGen GetReportTextGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition
                   RunShowAGen
                   RunShowAGen
                   SDK.HandlerMethod
-                  (SDK.Sequence [SDK.Call StreamLevelAGen, SDK.Call StreamLevelAGen])
+                  (SDK.Sequence [SDK.Call SDK.ReadCurrent StreamLevelAGen, SDK.Call SDK.ReadHistory StreamLevelAGen])
               , SDK.MethodDefinition StreamLevelAGen GetLevelAGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition
                   RunShowBGen
                   RunShowBGen
                   SDK.HandlerMethod
-                  (SDK.Sequence [SDK.Call StreamLevelBGen, SDK.Call StreamLevelBGen])
+                  (SDK.Sequence [SDK.Call SDK.ReadCurrent StreamLevelBGen, SDK.Call SDK.ReadHistory StreamLevelBGen])
               , SDK.MethodDefinition StreamLevelBGen GetLevelBGen SDK.ContextRequire SDK.Empty
               , SDK.MethodDefinition
                   RunInspectReportGen
                   RunInspectReportGen
                   SDK.HandlerMethod
-                  (SDK.Call ReadReportPathGen)
+                  (SDK.Call SDK.ReadCurrent ReadReportPathGen)
               , SDK.MethodDefinition NextFeedAGen NextFeedAGen SDK.StreamHandler SDK.Empty
-              , SDK.MethodDefinition GetLevelAGen GetLevelAGen SDK.ContextStream (SDK.Call NextFeedAGen)
+              , SDK.MethodDefinition GetLevelAGen GetLevelAGen SDK.ContextStream (SDK.Call SDK.Deliver NextFeedAGen)
               , SDK.MethodDefinition NextFeedBGen NextFeedBGen SDK.StreamHandler SDK.Empty
-              , SDK.MethodDefinition GetLevelBGen GetLevelBGen SDK.ContextStream (SDK.Call NextFeedBGen)
+              , SDK.MethodDefinition GetLevelBGen GetLevelBGen SDK.ContextStream (SDK.Call SDK.Deliver NextFeedBGen)
               ]
           , SDK.graphRoots =
               [ RunWriteReportGen
@@ -1340,7 +1410,7 @@ generatedPrototype =
     , SDK.protoDriving =
         SDK.DrivingPlan
           { SDK.drivingNodes =
-              [ SDK.NodeDrive [] [[0,0],[0,1],[1],[2],[3,0],[3,1],[4,0],[4,1],[5]] [] Nothing [] [] []
+              [ SDK.NodeDrive [] [[0,0],[0,1],[1],[2],[3,0],[3,1],[4,0,0],[4,1,0],[5]] [] Nothing [] [] []
               , SDK.NodeDrive [0] [[0,0],[0,1]] [] Nothing [] [] []
               , SDK.NodeDrive [0,0] [[0,0]] [] Nothing [] [] []
               , SDK.NodeDrive [0,1] [[0,1]] [] Nothing [] [] []
@@ -1349,31 +1419,33 @@ generatedPrototype =
               , SDK.NodeDrive [3] [[3,0],[3,1]] [] Nothing [] [] []
               , SDK.NodeDrive [3,0] [[3,0]] [] Nothing [[3,-1]] [] []
               , SDK.NodeDrive [3,1] [[3,1]] [] Nothing [[3,-1]] [] []
-              , SDK.NodeDrive [4] [[4,0],[4,1]] [] (Just [4]) [] [] []
-              , SDK.NodeDrive [4,0] [[4,0]] ["ParserA"] (Just [4]) [] [] []
-              , SDK.NodeDrive [4,1] [[4,1]] ["ParserB"] (Just [4]) [] [] []
-              , SDK.NodeDrive [5] [[5]] [] Nothing [] [[4]] []
+              , SDK.NodeDrive [4] [[4,0,0],[4,1,0]] [] Nothing [] [] []
+              , SDK.NodeDrive [4,0] [[4,0,0]] [] (Just [4,0]) [] [] []
+              , SDK.NodeDrive [4,0,0] [[4,0,0]] ["ParserA"] (Just [4,0]) [] [] []
+              , SDK.NodeDrive [4,1] [[4,1,0]] [] (Just [4,1]) [] [] []
+              , SDK.NodeDrive [4,1,0] [[4,1,0]] ["ParserB"] (Just [4,1]) [] [] []
+              , SDK.NodeDrive [5] [[5]] [] Nothing [] [[4,0],[4,1]] []
               , SDK.NodeDrive [3,-1] [] [] Nothing [] [] []
-              , SDK.NodeDrive [4,-1,0,0] [] [] (Just [4]) [] [] []
-              , SDK.NodeDrive [4,-1,0,1] [] [] (Just [4]) [] [] []
-              , SDK.NodeDrive [4,-1,1,0] [] [] (Just [4]) [] [] []
-              , SDK.NodeDrive [4,-1,1,1] [] [] (Just [4]) [] [] []
+              , SDK.NodeDrive [4,0,-1,0,0] [] [] (Just [4,0]) [] [] []
+              , SDK.NodeDrive [4,0,-1,0,1] [] [] (Just [4,0]) [] [] []
+              , SDK.NodeDrive [4,1,-1,0,0] [] [] (Just [4,1]) [] [] []
+              , SDK.NodeDrive [4,1,-1,0,1] [] [] (Just [4,1]) [] [] []
               , SDK.NodeDrive [-2,0,0] [] [] Nothing [] [] []
               , SDK.NodeDrive [-2,0,1] [] [] Nothing [] [] []
               , SDK.NodeDrive [-2,1,0] [] [] Nothing [] [] []
               , SDK.NodeDrive [-2,1,1] [] [] Nothing [] [] []
               ]
           , SDK.drivingUnits =
-              [ SDK.UnitDrive [4,0] [[4,0]] [("ParserA", [SDK.ReadAt [4,0]]), ("ParserB", [])] []
-              , SDK.UnitDrive [4,1] [[4,1]] [("ParserA", []), ("ParserB", [SDK.ReadAt [4,1]])] []
+              [ SDK.UnitDrive [4,0,0] [[4,0,0]] [("ParserA", [SDK.ReadAt [4,0,0]])] []
+              , SDK.UnitDrive [4,1,0] [[4,1,0]] [("ParserB", [SDK.ReadAt [4,1,0]])] []
               ]
           , SDK.drivingSessions =
               [ SDK.SessionDrive Nothing "ParserA" "LevelA" Nothing
               , SDK.SessionDrive Nothing "ParserB" "LevelB" Nothing
-              , SDK.SessionDrive (Just [4]) "ParserA" "LevelA" Nothing
-              , SDK.SessionDrive (Just [4]) "ParserB" "LevelB" Nothing
+              , SDK.SessionDrive (Just [4,0]) "ParserA" "LevelA" Nothing
+              , SDK.SessionDrive (Just [4,1]) "ParserB" "LevelB" Nothing
               ]
-          , SDK.drivingRootNodes = [[0,0],[0,1],[1],[2],[3,0],[3,1],[4,0],[4,1],[5],[3,-1]]
+          , SDK.drivingRootNodes = [[0,0],[0,1],[1],[2],[3,0],[3,1],[4,0,0],[4,1,0],[5],[3,-1]]
           , SDK.drivingOutputSites = []
           , SDK.drivingRequests =
               [ ("ReportLocation", GetReportPathGen)

@@ -18,7 +18,7 @@ module Framework.Gen.Composition
   , PendingComposition, CompositionResult(..)
   ) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Monad (foldM, forM_, unless, when)
 import Control.Monad.State.Strict (StateT, evalStateT, execStateT, gets, lift, modify')
 import Data.Char (isAlphaNum, isLower, isSpace, isUpper)
 import Data.Graph (SCC(..), stronglyConnComp)
@@ -63,6 +63,10 @@ data PendingComposition = PendingComposition Unit Bool [(String, MethodShape Str
 data CompositionResult = CompositionResult
   { compositionUnit :: Unit
   , compositionPrototype :: Prototype String
+  -- 回收无关的 lifelong 单元（Booter.untrackedUnits），Emit 把它写在回调表的 RunUnit 上。
+  , compositionUntracked :: [NodeId]
+  -- 回收无关的 Stream 来源（Booter.untrackedSources，按 lifelong 路径），Emit 把它写在 StreamSource 上。
+  , compositionUntrackedSources :: [NodeId]
   }
 
 -- 唯一状态转换入口。缓存只替换 BuildingStructure/ProvingSources；验证和驱动检查不会跳过。
@@ -98,7 +102,7 @@ advanceComposition state = case state of
   Checking unit checked prototype -> do
     diagnostic (validatePrototype prototype)
     when checked (diagnostic (checkDriven (unitAssembly unit) prototype))
-    pure (Complete (CompositionResult unit prototype))
+    pure (Complete (CompositionResult unit prototype (untrackedUnits prototype) (untrackedSources prototype)))
   -- 检查点等待前端补入形状/缓存，不隐式重复计算，也不靠空列表猜测首次生成。
   AwaitingBodies _ -> pure state
   AwaitingGraph _ -> pure state
@@ -237,6 +241,7 @@ buildEffectProtos specifications = do
         , effectResource = case typing specification of Scoped {} -> requestSource specification; _ -> Nothing
         , effectContextDependencies = contextDependencies
         , effectContinuous = continuousContext specification
+        , effectSampled = sampledContext specification
         -- 由方法体形状在建图后标记（markHistories）；声明阶段一律不保留历史。
         , effectHistory = False
         }
@@ -275,9 +280,11 @@ buildEffectProtos specifications = do
           Scoped {} -> do
             valid (length (requested specification) <= 1) ("Scoped requests at most one resource Context: " ++ name specification)
           Context { asset = declared, parser = parsing, require = requiring, stream = streaming } -> do
-            -- stream 与 Input 链必须一致：链被持续驱动时，每次驱动产出一个新值，结果就是一份持续资产。
+            -- stream 与 Input 链必须一致：链被持续驱动时，每次驱动产出一个新值。
             -- 驱动有两种：直接 input 是 Stream（自己驱动），或 Input 链上有 streams demand（由那份持续资产的交付驱动）。
-            -- 被驱动的链不能产出普通资产，普通链也不能声明成持续资产；持续资产也缓存最新值。
+            -- 挂在 Stream 下时 stream 选择组合：True 是 socket（每次 rawemit 都是一条交付），
+            -- False 是 behavior（相等的值只发布一次，读取方取最新值）。Input 链上有 streams 的链只能是持续资产，
+            -- 普通链也不能声明成持续资产；持续资产与 behavior 都缓存最新值。
             valid (parsing /= Nothing) ("Context needs a parser handler: " ++ name specification)
             let below = belowStream specifications specification
                 driving = nub [contract demand | ancestor <- specifications
@@ -288,13 +295,14 @@ buildEffectProtos specifications = do
               ++ intercalate ", " driving)
             valid (length driving <= 1) ("Context " ++ name specification ++ " is driven by several continuous assets "
               ++ intercalate ", " driving ++ "; one production chain is driven by one asset")
-            valid (streaming == (below || not (null driving)))
+            valid (below || streaming == not (null driving))
               (if streaming then "Context " ++ name specification ++ " declares stream = True but nothing drives it continuously;"
                  ++ " hang it below a Stream, or below an effect that subscribes with streams"
-               else if below then "Context " ++ name specification ++ " hangs below a Stream and needs stream = True"
                else "Context " ++ name specification ++ " is driven by continuous asset " ++ intercalate ", " driving
                  ++ " (streams on its Input chain) and produces one value per delivery; declare stream = True")
-            valid (not streaming || requiring) ("Context " ++ name specification ++ " declares stream = True and needs require = True")
+            valid (not (streaming || below) || requiring) ("Context " ++ name specification
+              ++ (if streaming then " declares stream = True" else " hangs below a Stream (a behavior)")
+              ++ " and needs require = True")
             valid (validContractName (contractOf declared))
               ("Asset name must be a type name such as StartURL: " ++ contractOf declared ++ " in " ++ name specification)
             case representation declared of
@@ -304,6 +312,13 @@ buildEffectProtos specifications = do
               , anchor <- specifications, name anchor == anchorName
               , Scoped {} <- [typing anchor], requestSource anchor == Just (name specification)])
               ("Context " ++ name specification ++ " cannot hang below the scope that requests it as its resource")
+            -- 挂在锚点下的 Context 是生产分支：锚点每次执行都会用这次输出解析它，它只是纯内部函数，
+            -- 所需的值由锚点放进原始输出，不再另外声明 demands。
+            forM_ (anchorOf [] (input specification)) $ \anchorName ->
+              valid (null (demands specification))
+                ("Context " ++ name specification ++ " hangs below " ++ anchorName
+                  ++ " and parses each of its outputs with rawinput; it declares no demands"
+                  ++ " (let " ++ anchorName ++ " put the values it needs into its rawoutput)")
           -- Pure 只在生产链中：用 rawinput 读取直接上游的输出，再交给下游 Pure 或 Context。
           Pure method -> do
             valid (method /= Nothing) ("Pure needs a handler: " ++ name specification)
@@ -371,11 +386,21 @@ buildEffectProtos specifications = do
       Context {} -> not (null [() | source <- specifications, name source == input specification, Stream {} <- [typing source]])
       _ -> False
 
-    -- 持续资产：stream = True，按组合计划持续发布，可以被 streams 订阅。
+    -- 由会话生产的资产：stream = True 的持续资产，以及挂在 Stream 下、stream = False 的 behavior。
     -- 挂在 Stream 下的由会话单步驱动；Input 链上有 streams 的由上游交付驱动，已挂载的操作沿用本次输出。
     continuousContext :: EffectSpec -> Bool
-    continuousContext specification = case typing specification of
+    continuousContext specification = streamContext specification || sampledContext specification
+
+    -- 可以被 streams 订阅的持续资产：stream = True。
+    streamContext :: EffectSpec -> Bool
+    streamContext specification = case typing specification of
       Context { stream = streaming } -> streaming
+      _ -> False
+
+    -- behavior：挂在 Stream 下而声明 stream = False。
+    sampledContext :: EffectSpec -> Bool
+    sampledContext specification = case typing specification of
+      Context { stream = False } -> belowStream specifications specification
       _ -> False
 
     -- 先校验整个注册集合，包括当前没有消费者的资产；不按访问模式挑选生产方。
@@ -415,9 +440,10 @@ buildEffectProtos specifications = do
           case (access demand, typing provider) of
             (RequireAccess, Context { require = False }) -> Left ("Contract " ++ contract demand
               ++ " is not cached (require = False), so " ++ name consumer ++ " cannot require it")
-            (StreamAccess, _) | not (continuousContext provider) -> Left ("Contract " ++ contract demand
+            (StreamAccess, _) | not (streamContext provider) -> Left ("Contract " ++ contract demand
               ++ " is not a continuous asset (its Context declares stream = False), so "
-              ++ name consumer ++ " cannot subscribe to it")
+              ++ name consumer ++ " cannot subscribe to it with streams"
+              ++ (if sampledContext provider then "; it is a behavior: requests it to start and subscribe, requires to read" else ""))
             _ -> pure ()
           pure (ResolvedDemand (access demand) (contract demand) (name provider))
 
@@ -472,37 +498,37 @@ composeMethods :: Bool -> [EffectProto String] -> [Binding] -> [(String, [String
                -> Either String [(String, MethodShape String)]
 composeMethods checkReads effects bindings required handlerShapes = do
   composed <- mapM compose bindings
-  when checkReads $ do
-    mapM_ checkCloseResourceRead composed
-    mapM_ (checkUsed composed) required
+  when checkReads $ mapM_ (checkUsed composed) required
   pure [(bindingMethod binding, shape) | (binding, shape, _) <- composed]
   where
     compose binding = do
       let body = maybe Empty id (lookup (bindingHandler binding) handlerShapes)
       (mapped, contracts) <- resolve binding body
-      pure (binding, sequenceShape (map Call (bindingCalls binding) ++ [mapped]), contracts)
+      pure (binding, sequenceShape (map (Call Invoke) (bindingCalls binding) ++ [mapped]), contracts)
     resolve binding shape = case shape of
       Empty -> pure (Empty, [])
-      Call ('@' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
-        Just (contractType, reader) -> pure (Call reader, [contractType])
+      Call _ ('@' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
+        Just (contractType, reader) -> pure (Call ReadCurrent reader, [contractType])
         Nothing -> Left ("Handler " ++ bindingHandler binding ++ " reads " ++ typeText ++ " in " ++ bindingEffect binding
           ++ ", whose demands give " ++ describe (bindingRoutes binding)
           ++ "; declare requires/streams for an asset of that representation")
-      -- stream @T：同一路由的 x:xs 读取，方法图上仍是对读取方法的调用；只允许 streams 读取的持续资产。
-      Call ('~' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
+      -- stream @T：同一路由的 x:xs 读取，方法图上是对读取方法的 ReadHistory 引用；只允许 streams 读取的持续资产。
+      Call _ ('~' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
         Just (contractType, reader)
-          | streamed binding contractType -> pure (Call reader, [contractType])
+          | streamed binding contractType -> pure (Call ReadHistory reader, [contractType])
           | otherwise -> Left ("Handler " ++ bindingHandler binding ++ " reads " ++ typeText ++ " with stream in "
               ++ bindingEffect binding ++ ", but " ++ contractType ++ " is not a continuous asset read with streams"
               ++ "; use require for a single value, or declare streams " ++ show contractType)
         Nothing -> Left ("Handler " ++ bindingHandler binding ++ " streams " ++ typeText ++ " in " ++ bindingEffect binding
           ++ ", whose demands give " ++ describe (bindingRoutes binding)
           ++ "; declare streams for a continuous asset of that representation")
-      Call "%raw" -> case bindingRaw binding of
-        Just source -> pure (Call (rawMethod source), [])
+      -- rawinput：挂在 Stream 下是来源交进来的这一条（Deliver），挂在原子句柄下是句柄本次的输出（ReadOutput）。
+      Call _ "%raw" -> case bindingRaw binding of
+        Just source@(RawStream _) -> pure (Call Deliver (rawMethod source), [])
+        Just source -> pure (Call ReadOutput (rawMethod source), [])
         Nothing -> Left ("Handler " ++ bindingHandler binding ++ " uses rawinput in " ++ bindingEffect binding
           ++ "; rawinput requires an attached Context parser or a Pure with a valid input")
-      Call other -> pure (Call other, [])
+      Call kind other -> pure (Call kind other, [])
       Sequence children -> combine Sequence children
       Choice children -> combine Choice children
       Recover body recovery -> do
@@ -518,24 +544,6 @@ composeMethods checkReads effects bindings required handlerShapes = do
       | effect <- effects, effectName effect == bindingEffect binding, demand <- effectDemands effect ]
     describe [] = "no readable asset"
     describe routes = intercalate ", " [representation' ++ " (" ++ contractType ++ ")" | (representation', (contractType, _)) <- routes]
-    -- close 读取检查 v1（2026-11-17）：有资源的 close 自身须读取资源以定位实例。
-    -- open 的 requests 已生产并认领资源，方法体可以为空；不能套用 close 的读取前提。
-    -- 只看本方法按当前绑定路由出的读取；另一方法或 gen 装配的 requests 不代替它。
-    -- 不枚举分支：这里只证明整个方法完全没有该读取，不能证明每条路径或 IO 前已读取。
-    -- checked 为 False 的首次契约生成跳过；正常生成在图缓存查询前每次检查。
-    checkCloseResourceRead (binding, _, used)
-      | bindingOperation binding == CloseResource = mapM_ check
-          [(effectName producer, contractType, [contractType])
-            | scope <- effects, effectName scope == bindingEffect binding
-            , producer <- effects, effectResource scope == Just (effectName producer)
-            , Just contractType <- [effectProduces producer]]
-      | otherwise = pure ()
-      where
-        check (source, contractType, readable) = unless (any (`elem` used) readable) $
-          Left ("Scoped " ++ bindingEffect binding ++ " close handler " ++ bindingHandler binding
-            ++ " does not read its resource " ++ contractType ++ " (Context " ++ source ++ ")"
-            ++ "; declare requires " ++ show contractType ++ " and read its representation with require in this method"
-            ++ "; reading it in another lifecycle method does not satisfy this contract")
     checkUsed composed (effect, contracts) = do
       let used = nub (concat [read' | (binding, _, read') <- composed, bindingEffect binding == effect])
           missing = filter (`notElem` used) contracts
@@ -560,7 +568,7 @@ streamHistories bindings handlerShapes = nub
   , Just (contractType, _) <- [lookup (normalizeType typeText) (bindingRoutes binding)] ]
   where
     streamed shape = case shape of
-      Call ('~' : typeText) -> [typeText]
+      Call _ ('~' : typeText) -> [typeText]
       Sequence children -> concatMap streamed children
       Choice children -> concatMap streamed children
       Recover body recovery -> streamed body ++ streamed recovery
@@ -597,7 +605,7 @@ buildStructure plan assembly shapes = do
       sessions = [mount | mount <- mounts, mountNode mount `elem` concatMap sessionMounts lifelongSessionsOf]
       entries = nub (map mountMethod mounts)
       logical = withProducerReferences connections definitions
-  graph <- either (Left . InvalidEffectGraph) Right (buildEffectGraph definitions (Choice (map Call entries)))
+  graph <- either (Left . InvalidEffectGraph) Right (buildEffectGraph definitions (Choice (map (Call Invoke) entries)))
   names <- mapM scopeName orderedScopes
   declared <- mapM (scopeDeclaration names) orderedScopes
   scopes <- either (Left . InvalidEffectGraph) Right (completeScopeTree declared (buildScopeTree graph))
@@ -720,7 +728,7 @@ buildStructure plan assembly shapes = do
       where
         pureMethods = [method | effect <- effects, effectKind effect == PureKind, (_, method) <- effectMethods effect]
         replay seen shape = case shape of
-          Call method
+          Call _ method
             | method == anchor -> Empty
             | method `elem` pureMethods, method `notElem` seen -> replay (method : seen) (bodyOf method)
           Sequence children -> Sequence (map (replay seen) children)
@@ -731,18 +739,20 @@ buildStructure plan assembly shapes = do
 -- 构图与最终驱动校验共用的纯引用投影；不决定实际生产时机。
 withProducerReferences :: Eq method => [OutputConnection method] -> [MethodDefinition method] -> [MethodDefinition method]
 withProducerReferences connections definitions =
-  [definition { methodBody = Sequence (methodBody definition : [Call (outputParser connection)
+  [definition { methodBody = Sequence (methodBody definition : [Call Invoke (outputParser connection)
       | connection <- connections, outputAnchor connection == methodIdentity definition]) }
   | definition <- definitions]
 
--- 普通资产只由 requests 生产：requests 是前驱，在请求方入口执行该资产的整条生产链，
--- 回调更新资产的当前值；requires 只被动读取这个值。因此被 requires 的普通资产必须有某个
--- effect requests 它。alternative 的判定资产由选择读取（chooseCase）产生，不在此列；
+-- 普通资产有两种生产：requests 是前驱，在请求方入口执行该资产的整条生产链；
+-- 挂在锚点下的资产还经输出联立生产，锚点在任何位置执行都解析并写入当前值。requires 只被动读取当前值，
+-- 因此被 requires 的普通资产必须有某个 effect requests 它，或挂在锚点下（锚点是否由 workflow 执行
+-- 由之后的驱动检查确认）。alternative 的判定资产由选择读取（chooseCase）产生，不在此列；
 -- 持续资产由会话驱动，另按持续协议检查。
 checkRequested :: [EffectProto String] -> WorkflowTree -> Either (PrototypeError String) ()
 checkRequested effects workflow = valid (null missing)
   ("Asset never requested: " ++ intercalate "; " missing
-    ++ ". Assets are produced only by requests (a continuous asset also by a lifelong that streams it);"
+    ++ ". Assets are produced by requests, by the output of the handle they hang below"
+    ++ " (a continuous asset also by a lifelong that streams it);"
     ++ " add requests \"<asset>\" to the reader or to an effect on its Input chain")
   where
     requested = [demandContract demand | effect <- effects, demand <- effectDemands effect
@@ -750,12 +760,10 @@ checkRequested effects workflow = valid (null missing)
     -- 持续资产由 lifelong 的订阅驱动；有限读取只读已有会话，不启动它。
     streamed = [demandContract demand | effect <- effects, demand <- effectDemands effect
       , demandAccess demand == StreamAccess]
-    deciding = [contract | AlternativeAt _ choice _ <- allWorkflow workflow, (_, caseName) <- alternativeCases choice
-      , effect <- effects, effectName effect == caseName, Just contract <- [effectProduces effect]]
+    produced = requested ++ streamed ++ decidingAssets effects workflow ++ linkedAssets effects workflow
     missing = nub [contract ++ " (required by " ++ effectName effect ++ ")"
       | effect <- effects, demand <- effectDemands effect, demandAccess demand == RequireAccess
-      , let contract = demandContract demand
-      , contract `notElem` requested, contract `notElem` streamed, contract `notElem` deciding]
+      , let contract = demandContract demand, contract `notElem` produced]
 
 -- 首次尚无 Handlers 时仅生成契约；有源码快照后必须另外执行这个驱动检查。
 checkDriven :: Assembly String -> Prototype String -> Either (PrototypeError String) ()
@@ -817,7 +825,7 @@ buildEffectGraph definitions shape = do
       -> GraphAnalysis method (Summary method)
     analyzeShape definitions active shape = case shape of
       Empty -> pure (summarize EmptyLayer)
-      Call selected
+      Call _ selected
         | Set.member selected active -> lift (Left (RecursiveMethod selected))
         | otherwise -> do
             cached <- gets (Map.lookup selected)
@@ -1069,8 +1077,6 @@ resolveSources checked connections definitions defaultReaders prototype = do
         { chainDrives = sort (nub [contractType | (node', contractType) <- assetDrives facts ++ assetAvailable facts, node' == chainNode chain])
         , chainReads = sort (nub [readContract point | (point, _) <- reads, readNode point == chainNode chain])
         }
-  when checked (mapM_ checkReadSupply (assetReadSupply facts))
-  mapM_ successorRead reads
   pure prototype { protoChains = map annotate (protoChains prototype), protoSources = reads
     , protoScopeOpenings = assetScopeOpenings facts }
   where
@@ -1107,27 +1113,6 @@ resolveSources checked connections definitions defaultReaders prototype = do
       unless (null newly) $ do
         mapM_ (\mount -> root mount [] [] []) (concatMap sessionMounts newly)
         activateSessions (map sessionAsset newly ++ started)
-    checkReadSupply (_, True) = pure ()
-    checkReadSupply (point, False) = do
-      chain <- lookupChain prototype (readNode point)
-      Left (InvalidPrototype ("Asset " ++ readContract point ++ " read in chain targeting "
-        ++ chainTerminal chain ++ " at " ++ show (readNode point)
-        ++ " has no reachable publication or capture; declared production is absent or waits on this read"
-        ++ "; start a production path before the wait or in an independent branch"))
-    -- lifelong 之后读取持续资产：读已经结束的那个 lifelong 会话的最新一条，不另行启动来源。
-    -- 先后排列的多个 lifelong 有同一会话时读最近结束的那个；互不先后（例如并行）时“最近”取决于调度，拒绝。
-    successorRead (point, FromSession) =
-      let ended = [boundary | (boundary, described) <- lifelongs
-            , precedes (protoWorkflow prototype) boundary (readNode point)
-            , readContract point `elem` map sessionAsset (lifelongSessions described)]
-          unordered = [(left, right) | left <- ended, right <- ended, left < right
-            , not (precedes (protoWorkflow prototype) left right || precedes (protoWorkflow prototype) right left)]
-      in case unordered of
-        (left, right) : _ -> Left (InvalidLifelong (readNode point) ("Asset " ++ readContract point
-          ++ " is streamed by the lifelongs at " ++ show left ++ " and " ++ show right
-          ++ ", which are not ordered; which one ended last depends on scheduling. Order them, or refine the contract"))
-        [] -> pure ()
-    successorRead _ = pure ()
     resources = [source | effect <- effects, Just source <- [effectResource effect]]
     resourceContracts = [contractType | effect <- effects, effectName effect `elem` resources
       , Just contractType <- [effectProduces effect]]
@@ -1318,7 +1303,7 @@ resolveSources checked connections definitions defaultReaders prototype = do
       ++ [AssetExit False after | AssetExit True after <- exits]
     shape :: AssetCall -> MethodShape String -> AssetState -> AssetAnalysis [AssetExit]
     shape _ Empty state = pure [AssetExit True state, AssetExit False state]
-    shape call (Call selected) state = method call selected state
+    shape call (Call _ selected) state = method call selected state
     shape call (Sequence parts) state = sequential (shape call) parts [AssetExit True state]
     shape call (Choice parts) state = case parts of
       [] -> pure [AssetExit True state]
@@ -1390,14 +1375,18 @@ resolveSources checked connections definitions defaultReaders prototype = do
       pure [AssetExit True observed]
     inject :: AssetCall -> String -> [AssetExit] -> AssetAnalysis [AssetExit]
     inject call anchor exits = do
-      -- 只有持续 Context 挂在句柄输出上，且只在原型指定的发布位置沿用本次输出；解析失败沿会话失败协议传播。
-      let anchored = [(outputProducer connection, outputParser connection)
+      -- 普通生产分支（输出联立）每次都读本次输出；持续 Context 只在原型指定的发布位置沿用本次输出。
+      -- 解析失败都沿原链传播。
+      -- 经 requests 拉取句柄的 Context 由自己的入口发布，不再注入；同一锚点下的其他普通分支照常读这次输出。
+      let anchored = [(outputProducer connection, outputParser connection, outputRole connection)
             | connection <- connections, outputAnchor connection == anchor
-            , reusedHere call (outputProducer connection)]
-          producing = [entry | entry <- anchored
-            , maybe True (`notElem` map fst anchored) (assetCaller call)]
+            , outputRole connection == ContextRequest || reusedHere call (outputProducer connection)]
+          continuous = [owner | (owner, _, ContextStream) <- anchored]
+          producing = [entry | entry@(owner, _, role) <- anchored
+            , if role == ContextRequest then assetCaller call /= Just owner
+              else maybe True (`notElem` continuous) (assetCaller call)]
       successes (\state -> do
-        let injectOne (_, produced) before = method (call { assetCaller = Nothing
+        let injectOne (_, produced, _) before = method (call { assetCaller = Nothing
               , assetReplays = anchor : assetReplays call }) produced before
         sequential injectOne producing [AssetExit True state]) exits
     reusedHere call producer = or

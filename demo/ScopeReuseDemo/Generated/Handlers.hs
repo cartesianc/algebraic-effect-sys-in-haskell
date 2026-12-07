@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 -- 自动生成的编译副本；请修改上级 Handlers.hs 后重新生成。
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DataKinds #-}
@@ -203,9 +204,7 @@ readFilePaths =
 
 runPrepareProbe :: Effects.App [String]
 runPrepareProbe =
-  SDK.runOnce (SDK.Slot 1 "PrepareProbe")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runPrepareProbe" []
+  SDK.handleFailure
   . SDK.enterHandler (SDK.Slot 1 "PrepareProbe") $
     getFilePaths >> call @"PrepareProbe" @"prepareProbe" Effects.prepareProbe
 
@@ -227,7 +226,7 @@ openSharedFileScope =
   SDK.runOnce (SDK.Slot 3 "SharedFileScope")
   . SDK.withErrorPath ["SharedFileScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "openSharedFileScope" []
+  . SDK.atomicScope (SDK.Slot 3 "SharedFileScope") []
   . SDK.openScope (SDK.Slot 3 "SharedFileScope") Effects.ScopeBindingError (Just (() <$ closeSharedFileScope))
   . SDK.enterHandler (SDK.Slot 3 "SharedFileScope") $
     getOpenedFile >> call @"SharedFileScope" @"openSharedFile" Effects.openSharedFile
@@ -236,46 +235,38 @@ closeSharedFileScope :: Effects.App [String]
 closeSharedFileScope =
   SDK.withErrorPath ["SharedFileScope"]
   . SDK.handleFailure
-  . SDK.atomicScope "closeSharedFileScope" []
+  . SDK.atomicScope (SDK.Slot 3 "SharedFileScope") []
   . SDK.closeScope (SDK.Slot 3 "SharedFileScope") Effects.ScopeBindingError
   . SDK.enterHandler (SDK.Slot 3 "SharedFileScope") $
     callClose @"SharedFileScope" @"closeSharedFile" Effects.closeSharedFile
 
 runWriteFirst :: Effects.App [String]
 runWriteFirst =
-  SDK.runOnce (SDK.Slot 4 "WriteFirst")
-  . SDK.withErrorPath ["SharedFileScope"]
+  SDK.withErrorPath ["SharedFileScope"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runWriteFirst" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "SharedFileScope")]
   . SDK.enterHandler (SDK.Slot 4 "WriteFirst") $
     openSharedFileScope >> call @"WriteFirst" @"writeFirst" Effects.writeFirst
 
 runWriteSecond :: Effects.App [String]
 runWriteSecond =
-  SDK.runOnce (SDK.Slot 5 "WriteSecond")
-  . SDK.withErrorPath ["SharedFileScope"]
+  SDK.withErrorPath ["SharedFileScope"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runWriteSecond" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "SharedFileScope")]
   . SDK.enterHandler (SDK.Slot 5 "WriteSecond") $
     openSharedFileScope >> call @"WriteSecond" @"writeSecond" Effects.writeSecond
 
 runWriteThird :: Effects.App [String]
 runWriteThird =
-  SDK.runOnce (SDK.Slot 6 "WriteThird")
-  . SDK.withErrorPath ["SharedFileScope"]
+  SDK.withErrorPath ["SharedFileScope"]
   . SDK.handleFailure
-  . SDK.atomicHandle "runWriteThird" []
   . SDK.withScopeDependencies [(SDK.Slot 3 "SharedFileScope")]
   . SDK.enterHandler (SDK.Slot 6 "WriteThird") $
     openSharedFileScope >> call @"WriteThird" @"writeThird" Effects.writeThird
 
 runVerifyReuse :: Effects.App [String]
 runVerifyReuse =
-  SDK.runOnce (SDK.Slot 7 "VerifyReuse")
-  . SDK.handleFailure
-  . SDK.atomicHandle "runVerifyReuse" []
+  SDK.handleFailure
   . SDK.enterHandler (SDK.Slot 7 "VerifyReuse") $
     getFilePaths >> call @"VerifyReuse" @"verifyReuse" Effects.verifyReuse
 

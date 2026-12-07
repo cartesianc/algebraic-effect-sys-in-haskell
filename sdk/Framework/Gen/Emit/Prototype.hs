@@ -175,6 +175,7 @@ renderEffect effect = update
     , changed P.effectContextDependencies "effectContextDependencies" show
     , changed P.effectContinuous "effectContinuous" show
     , changed P.effectHistory "effectHistory" show
+    , changed P.effectSampled "effectSampled" show
     ])
   where
     -- 与 SDK 的 effectProto 默认值相同的字段不写。
@@ -192,7 +193,7 @@ renderMethod definition = constructor "MethodDefinition"
 
 renderShape :: G.MethodShape String -> String
 renderShape G.Empty = "SDK.Empty"
-renderShape (G.Call method) = constructor "Call" [genName method]
+renderShape (G.Call kind method) = constructor "Call" ["SDK." ++ show kind, genName method]
 renderShape (G.Sequence children) = constructor "Sequence" [list renderShape children]
 renderShape (G.Choice children) = constructor "Choice" [list renderShape children]
 renderShape (G.Recover body recovery) = constructor "Recover" [shapeArgument body, shapeArgument recovery]
