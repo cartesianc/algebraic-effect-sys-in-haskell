@@ -35,30 +35,32 @@ instance NextReadingLayer m => NextReadingHandler m where
   nextReading = do
     liftIO (threadDelay 700000)
     seconds <- liftIO getMonotonicTime
-    rawemit (printf "%.1f" (21 + 3 * sin (seconds / 3) :: Double))
+    -- 保留传感器一位小数的精度，直接交付数值。
+    let reading = 21 + 3 * sin (seconds / 3)
+    rawemit (fromIntegral (round (reading * 10) :: Int) / 10)
 
 -- parser 挂在 Stream 下：rawinput 是会话本次取得的一份原始读数（单元素 list，不会再读一次），返回一份资产的表示值；
 -- 发布与交付由 SDK 完成。
 instance ParseTemperatureLayer m => ParseTemperatureHandler m where
   parseTemperature = do
-    reading <- concat <$> rawinput
-    case reads reading :: [(Double, String)] of
-      [(value, "")] -> pure (Temperature value)
-      _ -> raise (ParseTemperatureError ("unreadable sensor output: " ++ reading))
+    readings <- rawinput
+    case readings of
+      [value] -> pure (Temperature value)
+      _ -> raise (ParseTemperatureError "expected one sensor reading")
 
 -- 心跳也是 Stream：每两秒交出一次单调时钟的秒数，由挂在它下面的 parser 解析。
 instance NextBeatLayer m => NextBeatHandler m where
   nextBeat = do
     liftIO (threadDelay 2000000)
     seconds <- liftIO getMonotonicTime
-    rawemit (show (round seconds :: Int))
+    rawemit (round seconds)
 
 instance ParseBeatLayer m => ParseBeatHandler m where
   parseBeat = do
-    tick <- concat <$> rawinput
-    case reads tick :: [(Int, String)] of
-      [(_, "")] -> pure (Tick tick)
-      _ -> raise (ParseBeatError ("unreadable clock output: " ++ tick))
+    ticks <- rawinput
+    case ticks of
+      [tick] -> pure (Tick tick)
+      _ -> raise (ParseBeatError "expected one clock reading")
 
 instance AnnounceLayer m => AnnounceHandler m where
   announce = do

@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE FunctionalDependencies #-}
 {-# LANGUAGE TypeOperators #-}
 -- handler 是不带参数的类方法；SDK 按注册装配上游、会话与读取来源，运行编译 Generated 副本。
@@ -95,7 +96,7 @@ instance PrintLineLayer m => PrintLineHandler m where
 instance CountTextLayer m => CountTextHandler m where
   countText = do
     seen <- stream @Line
-    rawoutput [show (length seen), show (sum [length text | Line text <- toList seen])]
+    rawoutput [length seen, sum [length text | Line text <- toList seen]]
 
 instance ParseTotalLayer m => ParseTotalHandler m where
   parseTotal = do
@@ -107,18 +108,18 @@ instance ParseTotalLayer m => ParseTotalHandler m where
 instance ShowTotalLayer m => ShowTotalHandler m where
   showTotal = do
     Total count size <- require @Total
-    liftIO (putStrLn ("  so far: " ++ count ++ " lines, " ++ size ++ " characters"))
+    liftIO (putStrLn ("  so far: " ++ show count ++ " lines, " ++ show size ++ " characters"))
     rawoutput []
 
 instance ReportLayer m => ReportHandler m where
   report = do
     Total count size <- require @Total
-    liftIO (putStrLn ("The selected total is: " ++ count ++ " lines, " ++ size ++ " characters."))
+    liftIO (putStrLn ("The selected total is: " ++ show count ++ " lines, " ++ show size ++ " characters."))
     rawoutput []
 
 -- 记录本编译副本实际使用的手写源码；启动前检查，避免执行过期方法体。
 handlerSourceFingerprint :: Maybe String
-handlerSourceFingerprint = Just "3f39278c48136875b3662ba3ff377477"
+handlerSourceFingerprint = Just "0aa3c29c0fc9f0327d6550d9aca075f7"
 
 -- 以下由 gen 生成。每个 effect 一个类型标签：handler 在标签下执行，
 -- 读取、rawinput 与错误按标签在编译期解析到这个 effect 的来源，不改写 handler 方法体。
@@ -189,6 +190,7 @@ newtype Hook (effect :: FrameworkTypes.Symbol) value = Hook { runHook :: SDK.Hoo
 instance SDK.Hooks (Hook effect) where
   hook = Hook SDK.currentOperation
 
+type instance SDK.RawOut (Hook effect) = String
 instance SDK.RawOutputs (Hook effect)
 
 instance (SDK.HandlerError problem Effects.Errors, FrameworkTypes.KnownSymbol effect)
@@ -239,16 +241,44 @@ instance SDK.Streams Total (Wrap hooks "ShowTotal" method) where
   stream = Wrap (SDK.coerce <$> historyRunningTotal)
 
 instance Captured hooks => SDK.Raw (Wrap hooks "LineParser" "parseLine") where
-  rawinput = Wrap SDK.emittedInput >>= \value -> value <$ notifyAt @'SDK.StreamKind (`SDK.RawInput` value)
+  type RawIn (Wrap hooks "LineParser" "parseLine") = String
+  rawinput = Wrap SDK.emittedInput >>= \value -> value <$ notifyAt @'SDK.StreamKind (`SDK.RawInput` map SDK.rawText value)
 
 instance Captured hooks => SDK.Raw (Wrap hooks "CountParser" "parseTotal") where
+  type RawIn (Wrap hooks "CountParser" "parseTotal") = Int
   rawinput = Wrap (runTextCounter @hooks)
 
-instance (KindOf effect kind, Captures hooks kind, FrameworkTypes.KnownSymbol method) => SDK.RawOutputs (Wrap hooks effect method) where
-  rawoutput value = value <$ notify (`SDK.RawOutput` value)
+type instance SDK.RawOut (Wrap hooks "Announce" "announce") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "Announce" "announce") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
 
-instance (KindOf effect kind, Captures hooks kind, FrameworkTypes.KnownSymbol method) => SDK.Emits (Wrap hooks effect method) where
-  rawemit text = notify (`SDK.RawEmit` text) >> Wrap (SDK.emitToParser text)
+type instance SDK.RawOut (Wrap hooks "InputSession" "openInput") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "InputSession" "openInput") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
+
+type instance SDK.RawOut (Wrap hooks "InputSession" "closeInput") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "InputSession" "closeInput") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
+
+type instance SDK.RawOut (Wrap hooks "LineFeed" "nextLine") = String
+instance Captured hooks => SDK.Emits (Wrap hooks "LineFeed" "nextLine") where
+  rawemit value = notify (`SDK.RawEmit` SDK.rawText value) >> Wrap (SDK.emitToParser value)
+
+type instance SDK.RawOut (Wrap hooks "PrintLine" "printLine") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "PrintLine" "printLine") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
+
+type instance SDK.RawOut (Wrap hooks "TextCounter" "countText") = Int
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "TextCounter" "countText") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
+
+type instance SDK.RawOut (Wrap hooks "ShowTotal" "showTotal") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "ShowTotal" "showTotal") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
+
+type instance SDK.RawOut (Wrap hooks "Report" "report") = String
+instance Captured hooks => SDK.RawOutputs (Wrap hooks "Report" "report") where
+  rawoutput value = value <$ notify (`SDK.RawOutput` map SDK.rawText value)
 
 instance SDK.StreamEnds (Wrap hooks effect method) where
   streamEnd = Wrap SDK.endSource
@@ -328,7 +358,7 @@ runPrintLine =
   SDK.handleFailure $
     call @hooks @"PrintLine" @"printLine" Effects.printLine
 
-runTextCounter :: forall hooks. Captured hooks => Effects.App [String]
+runTextCounter :: forall hooks. Captured hooks => Effects.App [Int]
 runTextCounter =
   SDK.runOnce (SDK.Slot 7 "TextCounter")
   . SDK.handleFailure

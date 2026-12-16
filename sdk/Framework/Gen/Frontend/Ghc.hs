@@ -1,10 +1,17 @@
 -- 名称解析与最终类检共享源码布局、包环境和内存 target，不执行 handler。
-module Framework.Gen.Frontend.Ghc (withSourceTargets, sourceDirectory, modulePath, libraryDirectory) where
+module Framework.Gen.Frontend.Ghc (withSourceTargets, sourceDirectory, modulePath, libraryDirectory, representationRef) where
 
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Time.Clock (getCurrentTime)
+import Framework.Language.Registration (TypeRef(..))
 import GHC
+import GHC.Builtin.Types (mkListTy, stringTy)
+import GHC.Core.Type (splitTyConApp_maybe)
+import GHC.Core.TyCo.Compare (eqType)
+import GHC.Types.Name (nameModule_maybe, nameOccName)
+import GHC.Types.Name.Occurrence (occNameString)
+import GHC.Unit.Types (unitString)
 import GHC.Data.StringBuffer (stringToStringBuffer)
 import GHC.Driver.Backend (noBackend)
 import GHC.Driver.Session (DynFlags(..), GeneralFlag(Opt_WriteInterface), GhcLink(..), gopt_set)
@@ -12,6 +19,18 @@ import System.Environment (lookupEnv)
 import System.FilePath (isPathSeparator, normalise)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Process (readProcess)
+
+-- 注册与读取使用同一个表示类型身份。GHC 展开同义词；本地单态类型保留定义模块与编译单元。
+representationRef :: Type -> Maybe TypeRef
+representationRef ty
+  | ty `eqType` stringTy = Just (TypeRef "[Char]" Nothing)
+  | ty `eqType` mkListTy stringTy = Just (TypeRef "[[Char]]" Nothing)
+  | otherwise = do
+      (constructor, []) <- splitTyConApp_maybe ty
+      let name = getName constructor
+      owner <- nameModule_maybe name
+      pure (TypeRef (occNameString (nameOccName name))
+        (Just (unitString (moduleUnit owner), moduleNameString (moduleName owner))))
 
 -- GHC 库目录在一次生成中不变：只询问 ghc 一次，各会话与语法读取共用。
 libraryDirectory :: IO FilePath

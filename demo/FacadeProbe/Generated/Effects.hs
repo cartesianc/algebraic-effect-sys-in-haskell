@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -123,7 +123,7 @@ newtype AcquireFileError = AcquireFileError String
 instance SDK.HandlerError AcquireFileError Errors where raised (AcquireFileError description) = (AcquireFileFailure, description)
 
 -- handler openTextFile：绑定到 ReportScope、ReplyScope。
-type OpenTextFileLayer m = (SDK.Reads TextFile m, SDK.RawOutputs m, SDK.Raises OpenTextFileError m, MonadIO m)
+type OpenTextFileLayer m = (SDK.Reads TextFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises OpenTextFileError m, MonadIO m)
 class OpenTextFileHandler m where
   openTextFile :: m [String]
 
@@ -133,7 +133,7 @@ newtype OpenTextFileError = OpenTextFileError String
 instance SDK.HandlerError OpenTextFileError Errors where raised (OpenTextFileError description) = (OpenTextFileFailure, description)
 
 -- handler closeTextFile：绑定到 ReportScope、ReplyScope。
-type CloseTextFileLayer m = (SDK.Reads TextFile m, SDK.RawOutputs m, SDK.Raises CloseTextFileError m, MonadIO m)
+type CloseTextFileLayer m = (SDK.Reads TextFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises CloseTextFileError m, MonadIO m)
 class CloseTextFileHandler m where
   closeTextFile :: m [String]
 
@@ -143,7 +143,7 @@ newtype CloseTextFileError = CloseTextFileError String
 instance SDK.HandlerError CloseTextFileError Errors where raised (CloseTextFileError description) = (CloseTextFileFailure, description)
 
 -- handler writeText：绑定到 WriteReport、WriteReply。
-type WriteTextLayer m = (SDK.Reads Body m, SDK.Reads TextFile m, SDK.RawOutputs m, SDK.Raises WriteTextError m, MonadIO m)
+type WriteTextLayer m = (SDK.Reads Body m, SDK.Reads TextFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteTextError m, MonadIO m)
 class WriteTextHandler m where
   writeText :: m [String]
 
@@ -153,7 +153,7 @@ newtype WriteTextError = WriteTextError String
 instance SDK.HandlerError WriteTextError Errors where raised (WriteTextError description) = (WriteTextFailure, description)
 
 -- handler markRead：绑定到 MarkReply。
-type MarkReadLayer m = (SDK.RawOutputs m, SDK.Raises MarkReadError m, MonadIO m)
+type MarkReadLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises MarkReadError m, MonadIO m)
 class MarkReadHandler m where
   markRead :: m [String]
 
@@ -163,7 +163,7 @@ newtype MarkReadError = MarkReadError String
 instance SDK.HandlerError MarkReadError Errors where raised (MarkReadError description) = (MarkReadFailure, description)
 
 -- handler readText：绑定到 ReadReport、ReadReply。
-type ReadTextLayer m = (SDK.Reads [Char] m, SDK.RawOutputs m, SDK.Raises ReadTextError m, MonadIO m)
+type ReadTextLayer m = (SDK.Reads [Char] m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises ReadTextError m, MonadIO m)
 class ReadTextHandler m where
   readText :: m [String]
 
@@ -173,7 +173,7 @@ newtype ReadTextError = ReadTextError String
 instance SDK.HandlerError ReadTextError Errors where raised (ReadTextError description) = (ReadTextFailure, description)
 
 -- handler countLines：绑定到 ReportCounter、ReplyCounter。
-type CountLinesLayer m = (SDK.Raw m, SDK.Raises CountLinesError m, MonadIO m)
+type CountLinesLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises CountLinesError m, MonadIO m)
 class CountLinesHandler m where
   countLines :: m LineCount
 
@@ -183,7 +183,7 @@ newtype CountLinesError = CountLinesError String
 instance SDK.HandlerError CountLinesError Errors where raised (CountLinesError description) = (CountLinesFailure, description)
 
 -- handler showCount：绑定到 ShowReport、ShowReply。
-type ShowCountLayer m = (SDK.Reads LineCount m, SDK.RawOutputs m, SDK.Raises ShowCountError m, MonadIO m)
+type ShowCountLayer m = (SDK.Reads LineCount m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises ShowCountError m, MonadIO m)
 class ShowCountHandler m where
   showCount :: m [String]
 
@@ -193,7 +193,7 @@ newtype ShowCountError = ShowCountError String
 instance SDK.HandlerError ShowCountError Errors where raised (ShowCountError description) = (ShowCountFailure, description)
 
 -- handler inspectFile：绑定到 InspectReport。
-type InspectFileLayer m = (SDK.Reads [Char] m, SDK.RawOutputs m, SDK.Raises InspectFileError m, MonadIO m)
+type InspectFileLayer m = (SDK.Reads [Char] m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises InspectFileError m, MonadIO m)
 class InspectFileHandler m where
   inspectFile :: m [String]
 
@@ -203,7 +203,7 @@ newtype InspectFileError = InspectFileError String
 instance SDK.HandlerError InspectFileError Errors where raised (InspectFileError description) = (InspectFileFailure, description)
 
 -- handler parseBlankReport：绑定到 ReportBlank。
-type ParseBlankReportLayer m = (SDK.Raw m, SDK.Raises ParseBlankReportError m, MonadIO m)
+type ParseBlankReportLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseBlankReportError m, MonadIO m)
 class ParseBlankReportHandler m where
   parseBlankReport :: m EmptyReport
 
@@ -213,7 +213,7 @@ newtype ParseBlankReportError = ParseBlankReportError String
 instance SDK.HandlerError ParseBlankReportError Errors where raised (ParseBlankReportError description) = (ParseBlankReportFailure, description)
 
 -- handler parseFilledReport：绑定到 ReportFilled。
-type ParseFilledReportLayer m = (SDK.Raw m, SDK.Raises ParseFilledReportError m, MonadIO m)
+type ParseFilledReportLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseFilledReportError m, MonadIO m)
 class ParseFilledReportHandler m where
   parseFilledReport :: m Body
 
@@ -223,7 +223,7 @@ newtype ParseFilledReportError = ParseFilledReportError String
 instance SDK.HandlerError ParseFilledReportError Errors where raised (ParseFilledReportError description) = (ParseFilledReportFailure, description)
 
 -- handler describeBlank：绑定到 OnBlank。
-type DescribeBlankLayer m = (SDK.Reads EmptyReport m, SDK.RawOutputs m, SDK.Raises DescribeBlankError m, MonadIO m)
+type DescribeBlankLayer m = (SDK.Reads EmptyReport m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises DescribeBlankError m, MonadIO m)
 class DescribeBlankHandler m where
   describeBlank :: m [String]
 
@@ -233,7 +233,7 @@ newtype DescribeBlankError = DescribeBlankError String
 instance SDK.HandlerError DescribeBlankError Errors where raised (DescribeBlankError description) = (DescribeBlankFailure, description)
 
 -- handler describeFilled：绑定到 OnFilled。
-type DescribeFilledLayer m = (SDK.Reads Body m, SDK.RawOutputs m, SDK.Raises DescribeFilledError m, MonadIO m)
+type DescribeFilledLayer m = (SDK.Reads Body m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises DescribeFilledError m, MonadIO m)
 class DescribeFilledHandler m where
   describeFilled :: m [String]
 
@@ -243,7 +243,7 @@ newtype DescribeFilledError = DescribeFilledError String
 instance SDK.HandlerError DescribeFilledError Errors where raised (DescribeFilledError description) = (DescribeFilledFailure, description)
 
 -- handler nextA：绑定到 FeedA。
-type NextALayer m = (SDK.Emits m, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextAError m, MonadIO m)
+type NextALayer m = (SDK.Emits m, SDK.RawOut m ~ String, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextAError m, MonadIO m)
 class NextAHandler m where
   nextA :: m ()
 
@@ -253,7 +253,7 @@ newtype NextAError = NextAError String
 instance SDK.HandlerError NextAError Errors where raised (NextAError description) = (NextAFailure, description)
 
 -- handler nextB：绑定到 FeedB。
-type NextBLayer m = (SDK.Emits m, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextBError m, MonadIO m)
+type NextBLayer m = (SDK.Emits m, SDK.RawOut m ~ String, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextBError m, MonadIO m)
 class NextBHandler m where
   nextB :: m ()
 
@@ -263,7 +263,7 @@ newtype NextBError = NextBError String
 instance SDK.HandlerError NextBError Errors where raised (NextBError description) = (NextBFailure, description)
 
 -- handler parseLevel：绑定到 ParserA、ParserB。
-type ParseLevelLayer m = (SDK.Raw m, SDK.Raises ParseLevelError m, MonadIO m)
+type ParseLevelLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseLevelError m, MonadIO m)
 class ParseLevelHandler m where
   parseLevel :: m Level
 
@@ -273,7 +273,7 @@ newtype ParseLevelError = ParseLevelError String
 instance SDK.HandlerError ParseLevelError Errors where raised (ParseLevelError description) = (ParseLevelFailure, description)
 
 -- handler showLevel：绑定到 ShowA、ShowB。
-type ShowLevelLayer m = (SDK.Reads Level m, SDK.Streams Level m, SDK.RawOutputs m, SDK.EndsStream m, SDK.Raises ShowLevelError m, MonadIO m)
+type ShowLevelLayer m = (SDK.Reads Level m, SDK.Streams Level m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.EndsStream m, SDK.Raises ShowLevelError m, MonadIO m)
 class ShowLevelHandler m where
   showLevel :: m [String]
 

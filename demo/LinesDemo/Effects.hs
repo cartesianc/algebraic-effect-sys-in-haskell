@@ -3,7 +3,7 @@
 
 module LinesDemo.Effects (effects) where
 
-import Framework.SDK (EffectSpec(..), EffectTyping(..), EffectKind(StreamKind, ScopedKind), Asset(..), requests, requires, streams)
+import Framework.SDK (EffectSpec(..), EffectTyping(..), EffectKind(StreamKind, ScopedKind), Asset(..), raw, requests, requires, streams)
 import LinesDemo.Types
 
 -- 一个会结束的 Stream：逐行读取文本文件，读到末尾时 handler 调用 streamEnd。
@@ -58,7 +58,7 @@ effects =
       }
   , EffectSpec
       { name = "TextCounter"
-      , typing = Excu { handler = Just "countText" }
+      , typing = raw @Int Excu { handler = Just "countText" }
       , input = "Root"
       , demands = [streams "TextLine"]
       }

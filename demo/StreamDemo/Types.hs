@@ -6,6 +6,6 @@ module StreamDemo.Types where
 newtype Temperature = Temperature Double
   deriving (Eq, Show)
 
--- 一次心跳：单调时钟的秒数（十进制文本）。消费方只数心跳次数，不做数值计算，所以保留文本。
-newtype Tick = Tick String
+-- 一次心跳，记录单调时钟的整数秒数。
+newtype Tick = Tick Int
   deriving (Eq, Show)

@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法：按表示类型 require 资产，用 raise 报告自己的失败。
 -- 开启、关闭与上游由 gen 按注册装配，运行编译 Generated 副本。
 {-# LANGUAGE ConstraintKinds #-}
@@ -153,7 +154,23 @@ instance SDK.Reads FileHandles (Wrap "InspectFiles" method) where
 instance SDK.Reads [[Char]] (Wrap "FinishInspection" method) where
   require = Wrap (SDK.coerce <$> readFileNames)
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "FileSession" "openFiles") = String
+instance SDK.RawOutputs (Wrap "FileSession" "openFiles")
+
+type instance SDK.RawOut (Wrap "FileSession" "closeFiles") = String
+instance SDK.RawOutputs (Wrap "FileSession" "closeFiles")
+
+type instance SDK.RawOut (Wrap "HoldFiles" "holdFiles") = String
+instance SDK.RawOutputs (Wrap "HoldFiles" "holdFiles")
+
+type instance SDK.RawOut (Wrap "InspectFiles" "inspectFiles") = String
+instance SDK.RawOutputs (Wrap "InspectFiles" "inspectFiles")
+
+type instance SDK.RawOut (Wrap "ReleaseFiles" "holdFiles") = String
+instance SDK.RawOutputs (Wrap "ReleaseFiles" "holdFiles")
+
+type instance SDK.RawOut (Wrap "FinishInspection" "finishInspection") = String
+instance SDK.RawOutputs (Wrap "FinishInspection" "finishInspection")
 
 getFileNames :: Effects.App Effects.FileNames
 getFileNames =

@@ -29,6 +29,7 @@ common runtime-program
       Framework.Recursion
       Framework.Language.AST
       Framework.Language.Handler
+      Framework.Language.Raw
       Framework.Language.Registration
       Framework.Prototype
       Framework.Prototype.Types
@@ -208,6 +209,7 @@ executable effect-codegen
       Framework.Language.AssetForm
       Framework.Language.AST
       Framework.Language.Handler
+      Framework.Language.Raw
       Framework.Language.Registration
       Framework.Prototype
       Framework.Prototype.Types

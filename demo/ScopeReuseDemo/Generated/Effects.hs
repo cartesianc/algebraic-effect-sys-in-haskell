@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -43,7 +43,7 @@ newtype SharedPathsError = SharedPathsError String
 instance SDK.HandlerError SharedPathsError Errors where raised (SharedPathsError description) = (SharedPathsFailure, description)
 
 -- handler prepareProbe：绑定到 PrepareProbe。
-type PrepareProbeLayer m = (SDK.Reads SharedPaths m, SDK.RawOutputs m, SDK.Raises PrepareProbeError m, MonadIO m)
+type PrepareProbeLayer m = (SDK.Reads SharedPaths m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises PrepareProbeError m, MonadIO m)
 class PrepareProbeHandler m where
   prepareProbe :: m [String]
 
@@ -63,7 +63,7 @@ newtype AcquireFileError = AcquireFileError String
 instance SDK.HandlerError AcquireFileError Errors where raised (AcquireFileError description) = (AcquireFileFailure, description)
 
 -- handler openSharedFile：绑定到 SharedFileScope。
-type OpenSharedFileLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.Raises OpenSharedFileError m, MonadIO m)
+type OpenSharedFileLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises OpenSharedFileError m, MonadIO m)
 class OpenSharedFileHandler m where
   openSharedFile :: m [String]
 
@@ -73,7 +73,7 @@ newtype OpenSharedFileError = OpenSharedFileError String
 instance SDK.HandlerError OpenSharedFileError Errors where raised (OpenSharedFileError description) = (OpenSharedFileFailure, description)
 
 -- handler closeSharedFile：绑定到 SharedFileScope。
-type CloseSharedFileLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.Raises CloseSharedFileError m, MonadIO m)
+type CloseSharedFileLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises CloseSharedFileError m, MonadIO m)
 class CloseSharedFileHandler m where
   closeSharedFile :: m [String]
 
@@ -83,7 +83,7 @@ newtype CloseSharedFileError = CloseSharedFileError String
 instance SDK.HandlerError CloseSharedFileError Errors where raised (CloseSharedFileError description) = (CloseSharedFileFailure, description)
 
 -- handler writeFirst：绑定到 WriteFirst。
-type WriteFirstLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.Raises WriteFirstError m, MonadIO m)
+type WriteFirstLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteFirstError m, MonadIO m)
 class WriteFirstHandler m where
   writeFirst :: m [String]
 
@@ -93,7 +93,7 @@ newtype WriteFirstError = WriteFirstError String
 instance SDK.HandlerError WriteFirstError Errors where raised (WriteFirstError description) = (WriteFirstFailure, description)
 
 -- handler writeSecond：绑定到 WriteSecond。
-type WriteSecondLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.Raises WriteSecondError m, MonadIO m)
+type WriteSecondLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteSecondError m, MonadIO m)
 class WriteSecondHandler m where
   writeSecond :: m [String]
 
@@ -103,7 +103,7 @@ newtype WriteSecondError = WriteSecondError String
 instance SDK.HandlerError WriteSecondError Errors where raised (WriteSecondError description) = (WriteSecondFailure, description)
 
 -- handler writeThird：绑定到 WriteThird。
-type WriteThirdLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.Raises WriteThirdError m, MonadIO m)
+type WriteThirdLayer m = (SDK.Reads SharedFile m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteThirdError m, MonadIO m)
 class WriteThirdHandler m where
   writeThird :: m [String]
 
@@ -113,7 +113,7 @@ newtype WriteThirdError = WriteThirdError String
 instance SDK.HandlerError WriteThirdError Errors where raised (WriteThirdError description) = (WriteThirdFailure, description)
 
 -- handler verifyReuse：绑定到 VerifyReuse。
-type VerifyReuseLayer m = (SDK.Reads SharedPaths m, SDK.RawOutputs m, SDK.Raises VerifyReuseError m, MonadIO m)
+type VerifyReuseLayer m = (SDK.Reads SharedPaths m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises VerifyReuseError m, MonadIO m)
 class VerifyReuseHandler m where
   verifyReuse :: m [String]
 

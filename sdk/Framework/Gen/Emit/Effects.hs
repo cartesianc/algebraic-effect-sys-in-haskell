@@ -20,7 +20,7 @@ renderEffects unit = unlines (contractHeader ++ runtimeAliases ++ generatedContr
       , "{-# LANGUAGE DeriveGeneric #-}"
       , "{-# LANGUAGE FlexibleContexts #-}"
       , "{-# LANGUAGE FlexibleInstances #-}"
-      , "{-# LANGUAGE MonoLocalBinds #-}"
+      , "{-# LANGUAGE TypeFamilies #-}"
       , "{-# LANGUAGE MultiParamTypeClasses #-}"
       , "{-# LANGUAGE StandaloneDeriving #-}"
       , "{-# LANGUAGE UndecidableInstances #-}"

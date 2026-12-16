@@ -1,6 +1,7 @@
 -- 只把组合计算已经决定的类型与能力打印成 Haskell；这里不查询注册或选择执行方式。
 module Framework.Gen.Emit.Types (renderValueType, renderCapability, specialisation) where
 
+import Framework.Language.Registration (rawName)
 import Framework.Gen.Plan (ValueType(..), Capability(..), parenthesized)
 
 -- 生成模块与 SDK 的运行模块都带这条编译选项：生成代码只在具体的 App 上调用多态的 handler 与 SDK 函数，
@@ -18,9 +19,9 @@ renderCapability :: Capability -> String
 renderCapability capability = case capability of
   ReadsType value -> "SDK.Reads " ++ parenthesized (renderValueType "SDK." "" value) ++ " m"
   StreamsType value -> "SDK.Streams " ++ parenthesized (renderValueType "SDK." "" value) ++ " m"
-  HasRaw -> "SDK.Raw m"
-  WritesRaw -> "SDK.RawOutputs m"
-  EmitsItem -> "SDK.Emits m"
+  HasRaw element -> "SDK.Raw m, SDK.RawIn m ~ " ++ rawName element
+  WritesRaw element -> "SDK.RawOutputs m, SDK.RawOut m ~ " ++ rawName element
+  EmitsItem element -> "SDK.Emits m, SDK.RawOut m ~ " ++ rawName element
   EndsSource -> "SDK.StreamEnds m"
   MasksExceptions -> "SDK.MonadMask m"
   EndsSubscription -> "SDK.EndsStream m"

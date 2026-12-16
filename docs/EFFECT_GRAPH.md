@@ -198,7 +198,17 @@ data ScopeKind = RegistrationSingleton | ProductionSingleton | ExecutionMultiple
 
 `MethodDefinition.methodIdentity` 表示当前方法；`methodEffect` 使用同一 effect 的首个注册入口的 Gen 身份，将该 effect 的方法归为一组，不增加 effect key。例如 `openFileSession` 与 `closeFileSession` 的方法身份不同，但 `methodEffect` 都为 `OpenFileSessionGen`。scope 的静态身份使用其 open 方法身份。
 
-生成器通过 GHC 解析器查看手写 handler 方法体中的读取：`require @T` 与 `stream @T` 均按表示类型路由。`stream @T` 还提供历史读取事实，组合阶段据此标记对应 Context 的 `effectHistory`。`rawinput` 在方法形状中记为挂接输入。再按每个绑定把表示类型代换成该 effect 声明的细化资产的读取方法、把 rawinput 代换成直接 Input 的入口，并在前面接上驱动（requests 的 getT）与 Input 前驱，组成 effect 方法的纯结构副本。表示类型按规范化的类型原文比较（例如 `String` 与 `[Char]` 视为同一类型）。副本剥离业务值、模式匹配所得数据、纯计算结果和实际 IO，只保留读取与入口引用及其结构关系。调用顺序、分支和重复读取不能被简单的名称集合代替；静态分支保留可能路径，不执行条件表达式来选择业务分支。驱动还是读取由注册决定，不能仅按方法名判断是否重新生产。
+生成器先根据注册和挂载生成 handler 的方法签名与 Layer。已有实现时，前端用 GHC 识别方法体里实际引用的 SDK 方法及显式类型实参，得到 `HandlerShape`。其中的 `ReadTarget` 记录读取目标。资产按 `TypeRef` 匹配，业务类型保留定义模块和编译单元，`String` 与 `[Char]` 指向同一个表示类型。
+
+| 方法体 | 读取目标 | 按当前 effect 绑定得到的方法图 |
+| --- | --- | --- |
+| `require @T` | `AssetValue t` | `ReadCurrent` 指向该资产的读取方法 |
+| `stream @T` | `AssetHistory t` | `ReadHistory` 指向同一读取方法，仅允许以 `streams` 订阅的持续资产 |
+| `rawinput` | `RawInput` | 直接 Input 是 Stream 时用 `Deliver` 表示本次交付，原子句柄或 Pure 时用 `ReadOutput` 表示本次输出 |
+
+同一份 handler 可以有多个绑定。例如 [Crawler 的 `extractSummary`](../demo/Crawler/Handlers.hs) 只写一次 `rawinput`，绑定到 `ExtractPage` 和 `ExtractLinkedPage` 时分别读 `KeepPageBody` 和 `KeepLinkedPageBody` 的输出。Context 的结果类型由注册的 `asset` 确定。方法体只说明可能发生的读取，不能单凭它推断上游或完整签名。
+
+组合阶段在每个绑定上解析这些读取，同时收集已读契约。只有出现历史读取才据此标记生产方 Context 的 `effectHistory`。入口还要接上注册决定的驱动和 Input 前驱，即使方法体是 `NoReads` 也保留这些步骤。结构副本保留顺序、重复读取、分支与错误恢复，不求值条件、模式匹配所得数据、纯计算或 IO。
 
 结构副本描述带包装的句柄：原子句柄（Excu.handler、Scoped.open）的生成入口在方法体返回后注入挂在它下面（可经一串 Pure）、有人读取的普通 Context（输出联立）与持续 Context，构图时该句柄的定义因此在方法体之后接一个可选分支，内容是这些 Context 的方法结构，其中对句柄的 rawinput 记为空（注入期间由本次输出回答，不再执行句柄），中间的 Pure 入口就地展开，同样回答到句柄为止。注入路径由此进入 effect graph 与 ScopeTree，不形成环；挂接的 Context 经 Pure 以外的方法又回到该句柄时生成器报错。Pure 的入口在来源分析和运行时都不改变调用者，句柄据此认出经 Pure 拉取它的 Context，不重复注入。
 
@@ -213,7 +223,7 @@ data ScopeKind = RegistrationSingleton | ProductionSingleton | ExecutionMultiple
 生成阶段按[主设计的编译流水线](CORE_DESIGN.md#generation)推进；本节只解释图与来源的产物关系，阶段状态和检查点不在这里另行定义。`Gen.Composition` 内部步骤可以使用 `Prototype.Query` 的共享纯关系查询：
 
 1. **声明与挂载。** 解析注册、资产与 Input。AST 已用 `node` 指定末端，给每次挂载编号；检查 alternative 的共同 Excu 与判定 Context，定下持续资产的生产方式与输出复用位置。末端不是从全图寻找的叶子。
-2. **接口与方法组成。** 计算挂载、选择器、生产步骤、输出连接、有序 requests／Input、rawinput 来源和读取路由，并据此形成 handler 类型能力。前端用本次契约对手写 Handlers 做 GHC 名称解析与类型检查。`Gen.Frontend.Shape` 按原始语法提取控制流，按每个变量使用位置的 GHC `Name` 识别 SDK 的 `require` 和 `rawinput`。例如，`Payload{..} -> rawoutput [rawinput]` 中的 `rawinput` 是局部字段值；同一模块经重导出调用 SDK 的 `rawinput`，仍产生挂接输入的读取形状。机器再把形状代换成对应 effect 方法的结构，每个绑定保留各自的入口与路由。
+2. **接口与方法组成。** 计算挂载、选择器、生产步骤、输出连接、有序 requests／Input、rawinput 来源和读取路由，并据此形成 handler 类型能力。前端用本次契约对手写 Handlers 做 GHC 名称解析与类型检查。`Gen.Frontend.Shape` 按原始语法提取控制流，按使用位置的 GHC `Name` 识别 SDK 的 `require`、`stream` 和 `rawinput`，从类型检查结果取得 `@T` 的类型身份。例如，`Payload{..} -> rawoutput [rawinput]` 中的 `rawinput` 是局部字段值；同一模块经重导出调用 SDK 的 `rawinput`，仍产生挂接输入的读取形状。机器再把形状代换成对应 effect 方法的结构，每个绑定保留各自的入口与路由。
 3. **方法图。** 方法体里的每个引用带类别（`CallKind`）：`Invoke` 常规调用，`Deliver` 是 Stream 来源在 `rawemit` 处进入 parser（引用写在 parser 上、指向来源，执行方向相反，parser 不再执行来源），`ReadOutput` 是 `rawinput` 读原子句柄本次的输出，`ReadCurrent` 是 `require @T`，`ReadHistory` 是 `stream @T`。类别在形状分析里就已确定，投影到读取方法时保留下来；引用图、资产流与 scope 推断对各类一视同仁，类别只用于回答“以什么方式依赖”。发布后的回调不在方法体里，由 lifelong 的订阅表达，`Prototype.Query.callbackEdges` 按资产注册给出触发方式（每次发布、behavior 变化时、event）。活动目录服务于绑定与资源管理，不是调用栈；同步的“来源 → parser → 订阅单元”跨越多个 Target，调用视图应从带类别的引用与回调导出，`parallel` 的分支各有自己的执行路径。从同一装配结果建立挂接注入的分析副本，只消去对同次原子输出的再次索取。方法索引与活动栈检查引用，完成态摘要缓存 scope 路径与图。辅助／主 algebra 共用归约结果，不按调用次数复制展开树。
 4. **ScopeTree。** 从方法图的路径求共同必经前序，补入注册前提并检查环。先有方法图及路径，再有 ScopeTree；实例共享与关闭仍由运行时的生产身份、实际使用和待用关系决定。
 5. **来源、驱动标记与完成校验。** 结合方法结构、链挂载和 workflow 形成读取来源与 scope 开启计划，保留相关路径差异并裁剪无关状态。Booter 补齐单元与来源的运行关联；原型自洽和 Context 驱动检查完成后，结果才交给输出阶段。

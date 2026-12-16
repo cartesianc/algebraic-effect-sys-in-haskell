@@ -8,7 +8,7 @@ module Framework.Generated
   ( module Framework.SDK
   , module Framework.Prototype
   , module Framework.Prototype.Structure
-  , App, TypeRef(..), typeRef, MonadThrow, MonadCatch, MonadMask
+  , App, TypeRef(..), typeRef, rawText, MonadThrow, MonadCatch, MonadMask
   , Target, targetApp, Compiled(..), Closure(..), StreamSource(..), Reaction(..), Response(..), Tracking(..)
   , failEffect, handleFailure, withErrorPath, withErrorHandlers, ErrorHandler(..)
   , readContext, readStreamContext, readStreamHistory, requestStreamContext
@@ -21,6 +21,7 @@ module Framework.Generated
   ) where
 
 import Framework.SDK
+import Framework.Language.Raw (rawText)
 import Framework.Runtime.Protocol
   ( Root(..), HandlerError(..), failEffect, ErrorStore(handleFailure, withErrorPath, withErrorHandlers), ErrorHandler(..)
   , ContextStore(enterHandler, endSource, endSubscription, producingFor)

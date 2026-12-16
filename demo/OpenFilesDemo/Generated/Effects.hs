@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -53,7 +53,7 @@ newtype AcquireFilesError = AcquireFilesError String
 instance SDK.HandlerError AcquireFilesError Errors where raised (AcquireFilesError description) = (AcquireFilesFailure, description)
 
 -- handler openFiles：绑定到 FileSession。
-type OpenFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.Raises OpenFilesError m, MonadIO m)
+type OpenFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises OpenFilesError m, MonadIO m)
 class OpenFilesHandler m where
   openFiles :: m [String]
 
@@ -63,7 +63,7 @@ newtype OpenFilesError = OpenFilesError String
 instance SDK.HandlerError OpenFilesError Errors where raised (OpenFilesError description) = (OpenFilesFailure, description)
 
 -- handler closeFiles：绑定到 FileSession。
-type CloseFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.Raises CloseFilesError m, MonadIO m)
+type CloseFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises CloseFilesError m, MonadIO m)
 class CloseFilesHandler m where
   closeFiles :: m [String]
 
@@ -73,7 +73,7 @@ newtype CloseFilesError = CloseFilesError String
 instance SDK.HandlerError CloseFilesError Errors where raised (CloseFilesError description) = (CloseFilesFailure, description)
 
 -- handler holdFiles：绑定到 HoldFiles、ReleaseFiles。
-type HoldFilesLayer m = (SDK.RawOutputs m, SDK.Raises HoldFilesError m, MonadIO m)
+type HoldFilesLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises HoldFilesError m, MonadIO m)
 class HoldFilesHandler m where
   holdFiles :: m [String]
 
@@ -83,7 +83,7 @@ newtype HoldFilesError = HoldFilesError String
 instance SDK.HandlerError HoldFilesError Errors where raised (HoldFilesError description) = (HoldFilesFailure, description)
 
 -- handler inspectFiles：绑定到 InspectFiles。
-type InspectFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.Raises InspectFilesError m, MonadIO m)
+type InspectFilesLayer m = (SDK.Reads FileHandles m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises InspectFilesError m, MonadIO m)
 class InspectFilesHandler m where
   inspectFiles :: m [String]
 
@@ -93,7 +93,7 @@ newtype InspectFilesError = InspectFilesError String
 instance SDK.HandlerError InspectFilesError Errors where raised (InspectFilesError description) = (InspectFilesFailure, description)
 
 -- handler finishInspection：绑定到 FinishInspection。
-type FinishInspectionLayer m = (SDK.Reads [[Char]] m, SDK.RawOutputs m, SDK.Raises FinishInspectionError m, MonadIO m)
+type FinishInspectionLayer m = (SDK.Reads [[Char]] m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises FinishInspectionError m, MonadIO m)
 class FinishInspectionHandler m where
   finishInspection :: m [String]
 

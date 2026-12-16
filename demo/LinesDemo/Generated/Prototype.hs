@@ -65,7 +65,7 @@ generatedPrototype =
             }
         , SDK.EffectSpec
             { SDK.name = "TextCounter"
-            , SDK.typing = SDK.Excu (Just "countText")
+            , SDK.typing = SDK.raw @Int (SDK.Excu (Just "countText"))
             , SDK.input = "Root"
             , SDK.demands = [SDK.Demand SDK.StreamAccess "TextLine"]
             }

@@ -128,7 +128,7 @@ ast = operateFile
 newtype FileBlank = FileBlank EmptyText
 
 -- handler writeFirstLine：绑定到 WriteFirstLine。
-type WriteFirstLineLayer m = (SDK.Reads EmptyText m, SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.Raises WriteFirstLineError m, MonadIO m)
+type WriteFirstLineLayer m = (SDK.Reads EmptyText m, SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteFirstLineError m, MonadIO m)
 class WriteFirstLineHandler m where
   writeFirstLine :: m [String]
 
@@ -276,7 +276,7 @@ cabal run file-demo -- --structure
 | `Workflow` | branch、末端与 AST 位置 NodeId |
 | `Chain definitions`／`Chain mounts` | original／Context 链定义、挂载位置、可达方法、可能生产和读取 |
 | `Asset sources` | 缺少捕获绑定时，各读取点许可的资产来源 |
-| `Effect methods`／`Effect references` | 方法身份、角色、所属 effect 与引用边；每条边标出引用方式：`invoke` 进入并返回，`deliver` 是来源在 `rawemit` 处进入 parser（边写在 parser 上、指向来源，执行方向相反），`output` 是 `rawinput` 读原子句柄本次的输出，`current` 是 `require`，`history` 是 `stream` 的 x:xs。lifelong 的 `subscribes` 行标出回调的触发方式：`every publish`、`on change`（behavior）或 `event` |
+| `Effect methods`／`Effect references` | 方法身份、角色、所属 effect 与引用边；每条边标出引用方式：`invoke` 进入并返回，`deliver` 是来源在 `rawemit` 处进入 parser（边写在 parser 上、指向来源，执行方向相反），`output` 是 `rawinput` 读原子句柄本次的输出，`current` 是 `require`，`history` 是 `stream` 的 `x :> xs`。lifelong 的 `subscribes` 行标出回调的触发方式：`every publish`、`on change`（behavior）或 `event` |
 | `Scope layers`／`Scope parents`／后续顺序证据 | scope 的层级、共享父节点、入口路径和顺序推导依据 |
 
 这是静态结构视图，不是实时 RuntimeGraph 或业务执行日志。该模式不创建运行 scope 句柄、不执行 handler，也不更新 Generated；源码过期时先重新生成。字段与推导规则见 [EffectGraph](EFFECT_GRAPH.md#查看初始化结果)。
@@ -353,7 +353,7 @@ newtype SharedFile = SharedFile SharedPaths                      -- 字段是本
 ```
 
 - **单构造器**：每个类型恰好一个构造器（前缀或记录写法），至少一个字段；没有类型参数、GADT 语法、中缀构造器和严格标记。没有和类型：几种结果由几个 Context 分别解析，`alternative` 按 effect 选择，见[workflow 书写](#workflow)。
-- **字段是基础字段或本模块类型**：基础字段是 `String`、`[String]`、`Int`、`Integer`、`Double`、`Bool`。数值由 parser 解析一次存进字段，读取方直接用，例如 StreamDemo 的 `newtype Temperature = Temperature Double`；只比较、显示或转发的值保留文本。`Maybe`、列表的其他元素类型、句柄和函数都不是字段，沿字段的引用也不能回到已经经过的类型。构造器个数、字段类型、严格标记和递归由 GHC 在类型层检查，见[资产固定形式](ASSETS.md#fixed-form)。
+- **字段是基础字段或本模块类型**：基础字段是 `String`、`[String]`、`Int`、`Integer`、`Double`、`Bool`。数值由 parser 直接存入字段或从文本解析一次，读取方直接用，例如 StreamDemo 的 `newtype Temperature = Temperature Double`；只比较、显示或转发的值保留文本。`Maybe`、列表的其他元素类型、句柄和函数都不是字段，沿字段的引用也不能回到已经经过的类型。构造器个数、字段类型、严格标记和递归由 GHC 在类型层检查，见[资产固定形式](ASSETS.md#fixed-form)。
 - **没有原生对象**：文件句柄、连接等 OS 资源不进入资产。资源资产只记路径等字符串；handler 在自己的执行中按路径打开并关闭句柄。
 - **固定 deriving**：每个类型写 `deriving (Eq, Show)`，不写其他 deriving、instance 或类型同义词。
 - **不导入任何模块**：`Types.hs` 没有 import（自然也不导入 `Generated` 或 `Handlers`）。导出列表要么省略，要么以 `T(..)` 列出全部类型。
@@ -424,17 +424,18 @@ EffectSpec
 | 枚举 | 字段 | handler 签名 | gen 生成的内部入口 | 用途 |
 | --- | --- | --- | --- | --- |
 | `Context` | `asset = Asset @表示类型 "T"`；`parser :: Maybe String`；`require`、`stream :: Bool` | parser 为 `m 表示类型` | `getT`；`require = True` 时另有 `readT`（持续资产为 `streamT`） | 生产在操作之间传递的业务值 |
-| `Pure` | `handler :: Maybe String`（必填） | `m [String]` | `run名字` | 生产链中的纯值变换：去重、排序、过滤上层交出的 list |
-| `Excu` | `handler :: Maybe String` | `m [String]` | `run名字` | 执行操作（原子句柄） |
-| `Scoped` | `open`、`close :: Maybe String` | 均为 `m [String]` | `open名字`、`close名字` | 资源的开启与关闭（原子句柄） |
+| `Pure` | `handler :: Maybe String`（必填） | `m [a]` | `run名字` | 生产链中的纯值变换：去重、排序、过滤上层交出的 list |
+| `Excu` | `handler :: Maybe String` | `m [a]` | `run名字` | 执行操作（原子句柄） |
+| `Scoped` | `open`、`close :: Maybe String` | 均为 `m [a]` | `open名字`、`close名字` | 资源的开启与关闭（原子句柄） |
 | `Error` | `detect`、`resolve :: Maybe String`；`handles :: [Handles]` | 均为 `m ()` | `detect名字`、`resolve名字`，由失败协议调用 | 对 scope 内的指定失败做诊断和处置 |
 | `Stream` | `handler :: Maybe String` | `m ()` | `next名字`，由 lifelong 的位置或 lifelong 外的静态运行调用 | 持续取得原始输入，交给挂在它下面的 Context 解析 |
 | `Middleware` | `handler :: Maybe String`（必填）；`intercept :: [EffectKind]` | `m [String]` | `hook名字`，在 Root 级调用点上调用 | 捕获 AST 标注范围内交出的值、`rawinput` 与 `raise`，见 [`middleware`](#middleware) |
 
+- **原始元素类型** 由生产方指定。表中的 `a` 默认是 `String`。在 Effects.hs 从 `Framework.SDK` 导入 `raw` 并启用 `TypeApplications`，就可以写 `typing = raw @Int Excu { handler = Just "countText" }`。Excu、Scoped、Pure、Stream 支持 `String`、`Int`、`Integer`、`Double`、`Bool`。下游的 `rawinput` 自动取得对应类型。Pure 可指定另一种输出类型。见[原始输入输出](CORE_DESIGN.md#raw-types)。
 - **字段写 handler 名**：`Just "名字"` 绑定 `Handlers.hs` 中同名的类方法，`Nothing` 不绑定。入口为 `Nothing` 的 effect 只作为声明存在，不能被 AST 选为末端。
 - **handler 可以复用**：同一个 handler 可以绑定到多个 effect，前提是各绑定推出相同的签名和 Layer。例如 Crawler 的 `FetchPage`、`FetchLinkedPage` 共用 `fetchPage`，FacadeProbe 的两个 Scoped 共用 `openTextFile`／`closeTextFile`。
 - **入口是内部名字**：上表的入口方法由 gen 按 effect 名或资产名生成，用户不写也不调用；handler 名不能与它们重名。
-- **业务资产只归 Context**：Excu 和 Scoped 返回的 `[String]` 是原子句柄交出的输出，只交给挂接的 Context 解析，中间可以经过一串 Pure（见 `input`）；Stream 以 rawemit 交出的原始输入交给对应的 Context 解析器。它们和 Pure 都不直接产出业务资产。
+- **业务资产只归 Context**：Excu 和 Scoped 返回的 `[a]` 是原子句柄交出的输出，只交给挂接的 Context 解析，中间可以经过一串 Pure（见 `input`）；Stream 以 rawemit 交出的原始输入交给对应的 Context 解析器。它们和 Pure 都不直接产出业务资产。
 
 #### `Context`
 
@@ -471,7 +472,7 @@ typing = Pure { handler = Just "validateFileName" }
 typing = Excu { handler = Just "fetchPage" }
 ```
 
-执行一次操作的原子句柄。它交出一个 `[String]`，供挂在它下面的 Context（可经一串 Pure）解析：没有信息时 `rawoutput []`，一项是 `rawoutput [info]`，一串操作或递归的结果在方法体里用 `:`、`concat` 组合。
+执行一次操作的原子句柄。它交出一个 `[a]`，供挂在它下面的 Context（可经一串 Pure）解析：没有信息时 `rawoutput []`，一项是 `rawoutput [info]`，一串操作或递归的结果在方法体里用 `:`、`concat` 组合。
 
 #### `Scoped`
 
@@ -487,10 +488,10 @@ typing = Scoped { open = Just "openSession", close = Just "closeSession" }
 #### `Stream`
 
 ```haskell
-typing = Stream { handler = Just "nextReading" }
+typing = raw @Double Stream { handler = Just "nextReading" }
 ```
 
-持续数据源：来源方法（`m ()`）可以多次调用 `rawemit text`，节奏由方法体自己的阻塞或等待决定。它不能作为 AST 末端，由 lifelong 的位置或 lifelong 外的静态运行调用；恰好一个 Context 以它为 `input`，其 parser 用 `rawinput` 读取这份输入（单元素 list）。Stream 有自己的数据结构，不改成 list 输出，也不能在下面挂 Pure。写法见[持续资产与 lifelong](#stream)。
+持续数据源：来源方法（`m ()`）可以多次调用 `rawemit value`，节奏由方法体自己的阻塞或等待决定。它不能作为 AST 末端，由 lifelong 的位置或 lifelong 外的静态运行调用；恰好一个 Context 以它为 `input`，其 parser 用 `rawinput` 读取这份输入（单元素 list）。Stream 有自己的数据结构，不改成 list 输出，也不能在下面挂 Pure。写法见[持续资产与 lifelong](#stream)。
 
 #### `Error`
 
@@ -623,11 +624,11 @@ instance ReadFileContentLayer m => ReadFileContentHandler m where
 | 绑定方式 | 签名 | 返回什么 |
 | --- | --- | --- |
 | Context.parser | `m 表示类型` | 表示类型的值，例如 `pure (WrittenText text)` |
-| Pure | `m [String]` | 变换后的 list，交给下面的 Pure 或 Context |
-| Excu | `m [String]` | 交给挂接 Context 的 list，没有就 `rawoutput []` |
-| Scoped.open／close | `m [String]` | 同上；`close` 的输出没有挂接点 |
+| Pure | `m [a]` | 变换后的 list，交给下面的 Pure 或 Context |
+| Excu | `m [a]` | 交给挂接 Context 的 list，没有就 `rawoutput []` |
+| Scoped.open／close | `m [a]` | 同上；`close` 的输出没有挂接点 |
 | Error.detect／resolve | `m ()` | 见下文「Error 的写法」 |
-| Stream | `m ()` | 每次 `rawemit text` 同步解析一份原始输入 |
+| Stream | `m ()` | 每次 `rawemit value` 同步解析一份原始输入 |
 | Middleware | `m [String]` | 没有挂接点，通常 `rawoutput []`；见 [`middleware`](#middleware) |
 
 Context 的读取方法（如 `readT`、`streamT`、`historyT`）和全部入口由 SDK 生成，不用写。
@@ -639,7 +640,7 @@ Context 的读取方法（如 `readT`、`streamT`、`historyT`）和全部入口
 | `x <- require @T`（普通资产） | 读取绑定的 effect 所声明、表示类型为 `T` 的资产；缺值时只等别的 parallel 分支发布，不生产 |
 | `value <- require @T`（持续资产） | 声明 `streams` 时读取本次交付，普通 `requires` 读取本次捕获的值 |
 | `seen <- stream @T` | 须声明 `streams`。返回 `Flow T`，头是本条，尾是更早的发布，最新在前 |
-| `output <- rawinput` | 挂接的 parser 或 Pure 读取直接 Input 本次交出的 `[String]`，句柄不再执行一遍；挂在 Stream 下时是来源本次 `rawemit` 的那份原始输入（单元素 list） |
+| `output <- rawinput` | 挂接的 parser 或 Pure 读取直接 Input 本次交出的 `[a]`，句柄不再执行一遍；挂在 Stream 下时是来源本次 `rawemit` 的那份原始输入（单元素 list） |
 | `raise (ReadFileContentError "message")` | 以本 handler 的错误失败；错误类型是 handler 名首字母大写加 `Error` |
 | `op <- hook` | Middleware 使用 `case op of` 匹配触发本次调用的操作，取得 handler 名和对应负载。见 [middleware 写法](#middleware) |
 | `rawoutput [info]`、`rawoutput (x : rest)` | 以 `rawoutput` 返回原子列表，匹配的 Middleware 在显式调用处收到 `RawOutput name fields`。Excu、Scoped.open 和 Pure 的输出可由下游 Pure 或 Context 读取 |
@@ -838,6 +839,7 @@ hangingTree = hanging [middleware [node "TraceLine"] [monitorLines]]
 ```
 
 - **何时执行。** 在挂载覆盖的位置，`super` 先为匹配 `intercept` 的原子调用发送 `Enter`，再执行业务方法。比如 `openInput` 打开文件后调用一次 `rawoutput []`，日志 handler 就收到一次 `RawOutput "openInput" []`。打印由 middleware 的 `putStrLn` 执行。
+- **观察原始值。** Middleware 的 `RawInput`、`RawOutput` 和 `RawEmit` 仍提供文本，数值与布尔值在观察时按 `show` 显示。下游 parser 收到原类型的值。
 - **按操作与方法名匹配。** `RawEmit name text` 匹配送达的每条发送，`RawEmit "nextLine" text` 进一步限定方法名。`_` 匹配已经送达的全部操作。在上例中 `printLine` 是 Excu，在同一子树里照常执行，日志只收到 Stream 和 Scoped 捕获点的通知。`parseLine` 的 `RawInput` 属于它读取的上游 Stream。若要观察全部已支持的类别，可将 `intercept` 写为 `allEffects`（Excu、Scoped、Pure、Stream）。[完整 handler](../demo/LinesDemo/Handlers.hs)
 - **同步执行**：Middleware 是类方法，在调用点上执行完，原调用才继续；它只读捕获，不改变原值。多个 Middleware 按注册顺序依次执行，不要让它们依赖彼此。
 - **透明**：标注不改变子树的执行顺序、NodeId 和 lifelong 的单元划分。目标分支在规范形式中被拼入外层时（例如 `chain [setup, rest]` 中的 `rest = chain [monitor, report]`），挂载落到它各子项的位置，覆盖范围不变。范围只看位置：标注覆盖整个 `lifelong` 时，它的生产会话里执行的调用（例如会话开启的 `open`）也被捕获；只覆盖 lifelong 里的子树时，只捕获这些节点。`--structure` 列出挂载目标和每个启动位置覆盖的 Middleware。该位置内的具体操作还须满足注册的 `intercept`。标注是给 gen 的标记，注入在生成期完成：改动标注后要重新生成。
@@ -867,7 +869,7 @@ hangingTree = hanging [middleware [node "TraceLine"] [monitorLines]]
 ```haskell
 EffectSpec
   { name = "TemperatureFeed"
-  , typing = Stream { handler = Just "nextReading" }
+  , typing = raw @Double Stream { handler = Just "nextReading" }
   , input = "SensorLink"
   , demands = []
   }
@@ -881,7 +883,7 @@ EffectSpec
 
 EffectSpec
   { name = "HeartbeatClock"
-  , typing = Stream { handler = Just "nextBeat" }
+  , typing = raw @Int Stream { handler = Just "nextBeat" }
   , input = "SensorLink"
   , demands = []
   }
@@ -906,7 +908,7 @@ EffectSpec
 - **`stream` 与 Input 链一致**：链上有 `streams` demand 时须 `stream = True`；直接 Input 是 Stream 时，`True` 是逐条交付的持续资产，`False` 是 behavior；没有驱动的链不能声明 `stream = True`。两者都须 `require = True`。
 - **一个 Stream 恰好有一个 Context 以它为 `input`**，作为它的 parser。
 - **持续资产由回调交付**：lifelong 内以 `streams` 订阅；lifelong 外 `requests` 它时同步运行来源到结束，取静态历史，`requires` 只读已有的值；已有消费操作的输出可交给挂接 Context 发布，不必另开生产步骤。
-- **订阅**：消费方写 `streams "T"`，表示由 T 的新交付驱动，同时取得读取权限；handler 用 `require @表示类型` 取得本次交付，用 `stream @表示类型` 取得 x:xs（本次交付及更早的交付，最新在前）。
+- **订阅**：消费方写 `streams "T"`，表示由 T 的新交付驱动，同时取得读取权限；handler 用 `require @表示类型` 取得本次交付，用 `stream @表示类型` 取得 `x :> xs`（本次交付及更早的交付，最新在前）。
 - **只读固定值**：`requires "T"` 的 handler 同样用 `require @表示类型`；已有捕获时复用，没有时取运行级最新值，都没有就报缺值。读取不会使当前链反复执行。
 
 ### 驱动方式
@@ -924,21 +926,25 @@ StreamDemo 的温度与心跳按 socket 写：Stream handler 先等待采样间�
 
 ### handler：定时采样与逐条交付
 
-以下节选 [StreamDemo/Handlers.hs](../demo/StreamDemo/Handlers.hs)，省略 import 和其他 instance。`Temperature` 是业务 Types.hs 中的资产表示；编号与最近五次读数由消费方从 x:xs 算出。
+以下节选 [StreamDemo/Handlers.hs](../demo/StreamDemo/Handlers.hs)，省略 import 和其他 instance。`Temperature` 是业务 Types.hs 中的资产表示；编号与最近五次读数由消费方从 `x :> xs` 算出。
 
 ```haskell
 instance NextReadingLayer m => NextReadingHandler m where
   nextReading = do
     liftIO (threadDelay 700000)
     seconds <- liftIO getMonotonicTime
-    rawemit (printf "%.1f" (21 + 3 * sin (seconds / 3) :: Double))
+    -- 保留传感器一位小数的精度，直接交付数值。
+    let reading = 21 + 3 * sin (seconds / 3)
+    rawemit (fromIntegral (round (reading * 10) :: Int) / 10)
 
+-- parser 挂在 Stream 下：rawinput 是会话本次取得的一份原始读数（单元素 list，不会再读一次），返回一份资产的表示值；
+-- 发布与交付由 SDK 完成。
 instance ParseTemperatureLayer m => ParseTemperatureHandler m where
   parseTemperature = do
-    reading <- concat <$> rawinput
-    case reads reading :: [(Double, String)] of
-      [(value, "")] -> pure (Temperature value)
-      _ -> raise (ParseTemperatureError ("unreadable sensor output: " ++ reading))
+    readings <- rawinput
+    case readings of
+      [value] -> pure (Temperature value)
+      _ -> raise (ParseTemperatureError "expected one sensor reading")
 
 instance ShowTemperatureLayer m => ShowTemperatureHandler m where
   showTemperature = do
@@ -955,8 +961,8 @@ instance CheckTrendLayer m => CheckTrendHandler m where
 ```
 
 - **Stream handler** 在下一次采样前用 `rawemit` 交出当前读数；节奏由方法体自己的阻塞或等待决定，SDK 不加间隔。来源没有下一份输入时用 `streamEnd` 退出；StreamDemo 的两个来源不会结束。
-- **parser** 用 `rawinput` 读取来源本次 `rawemit` 的原始输入，不再执行 Stream handler，只解析这一条：读数解析成 `Double` 存进 `Temperature`，格式不对时 `raise`。两个消费方读到的已经是数值，不再解析。
-- **消费方** 用 `require @Temperature` 读本次读数，用 `stream @Temperature` 读 `x :> xs`：编号是它的长度，窗口是它的前五条。`xs` 都已发布，读取不等待、不驱动来源；有 `stream @T` 读取的资产，从本次来源运行的第一条起保留全部发布，见[按 x:xs 读取](STREAM_LIFELONG.md#flow)。
+- **parser** 用 `rawinput` 读取来源本次 `rawemit` 的原始输入，不再执行 Stream handler，只处理本次交付。`rawinput` 已经给出 `[Double]`，parser 将单个读数包进 `Temperature`。
+- **消费方** 用 `require @Temperature` 读本次读数，用 `stream @Temperature` 读 `x :> xs`：编号是它的长度，窗口是它的前五条。`xs` 都已发布，读取不等待、不驱动来源；有 `stream @T` 读取的资产，从本次来源运行的第一条起保留全部发布，见[按 `x :> xs` 读取](STREAM_LIFELONG.md#flow)。
 
 [完整 Effects.hs](../demo/StreamDemo/Effects.hs) · [Types.hs](../demo/StreamDemo/Types.hs)
 
@@ -990,7 +996,7 @@ ast = chain [setup, monitor]
 -- demo/LinesDemo/Effects.hs（节选）
 EffectSpec
   { name = "TextCounter"
-  , typing = Excu { handler = Just "countText" }
+  , typing = raw @Int Excu { handler = Just "countText" }
   , input = "Root"
   , demands = [streams "TextLine"]
   }
@@ -1015,7 +1021,7 @@ EffectSpec
 instance CountTextLayer m => CountTextHandler m where
   countText = do
     seen <- stream @Line
-    rawoutput [show (length seen), show (sum [length text | Line text <- toList seen])]
+    rawoutput [length seen, sum [length text | Line text <- toList seen]]
 
 instance ParseTotalLayer m => ParseTotalHandler m where
   parseTotal = do

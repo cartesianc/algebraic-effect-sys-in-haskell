@@ -22,7 +22,7 @@ import Control.Monad (foldM, forM_, unless, when)
 import Control.Monad.State.Strict (StateT, evalStateT, execStateT, gets, lift, modify')
 import Data.Char (isAlphaNum, isLower, isSpace, isUpper)
 import Data.Graph (SCC(..), stronglyConnComp)
-import Data.List (inits, intercalate, intersect, isPrefixOf, nub, nubBy, sort, sortOn, (\\))
+import Data.List (find, inits, intercalate, intersect, isPrefixOf, nub, nubBy, sort, sortOn, (\\))
 import Data.Maybe (listToMaybe, maybeToList)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -47,10 +47,10 @@ import Framework.Recursion (Fix(..), cata, Algebra)
 -- 多次遍历服务于不同关系（调用图/控制路径/来源），不是多套独立调度器。
 data CompositionState
   = Declared String [EffectSpec] (Fix WorkflowF) [(NodeId, [String])]
-  | Related String [EffectSpec] [EffectProto String] (Fix WorkflowF) [(NodeId, [String])]
-  | Numbered String PrototypePlan
+  | Related String [EffectSpec] [EffectDeclaration] [EffectProto String] (Fix WorkflowF) [(NodeId, [String])]
+  | Numbered String [EffectDeclaration] PrototypePlan
   | AwaitingBodies Unit
-  | ResolvingBodies Unit (Maybe [(String, MethodShape String)])
+  | ResolvingBodies Unit (Maybe [(String, HandlerShape)])
   | AwaitingGraph PendingComposition
   | BuildingStructure PendingComposition
   | ProvingSources PendingComposition (Prototype String) [MethodDefinition String] [String]
@@ -73,25 +73,26 @@ data CompositionResult = CompositionResult
 advanceComposition :: CompositionState -> Either String CompositionState
 advanceComposition state = case state of
   Declared namespace specifications tree marks -> do
-    effects <- diagnostic (buildEffectProtos specifications)
-    pure (Related namespace specifications effects tree marks)
+    -- 原样注册进入 Prototype，资源、挂接和驱动检查只看去掉 raw 标注后的角色。
+    rows <- mapM rawDeclaration specifications
+    effects <- diagnostic (buildEffectProtos (map snd rows))
+    pure (Related namespace specifications (declareEffects rows) effects tree marks)
   -- 业务树独立编号；Hanging 只贡献挂载范围，类型筛选仍由 Injector.Super 完成。
-  Related namespace specifications effects tree marks -> do
+  Related namespace specifications declarations effects tree marks -> do
     workflow <- diagnostic (numberWorkflow effects tree)
     diagnostic (checkMiddleware effects marks)
-    pure (Numbered namespace (PrototypePlan specifications effects workflow marks))
-  Numbered namespace plan -> do
+    pure (Numbered namespace declarations (PrototypePlan specifications effects workflow marks))
+  Numbered namespace declarations plan -> do
     diagnostic (checkRequested (plannedEffects plan) (plannedWorkflow plan))
     assembly <- diagnostic (assembleProgram plan)
-    unit <- bindProgram namespace plan (declareEffects (plannedRegistrations plan)) assembly
+    unit <- bindProgram namespace plan declarations assembly
       (controlReads (plannedEffects plan) (plannedWorkflow plan))
     let (selectors, sessions) = entryPlans (mountHooks unit) (plannedEffects plan) (plannedWorkflow plan) assembly
         entered = unit { unitSelectors = selectors, unitSessionEntries = sessions }
     pure (AwaitingBodies entered { unitSupers = superSelections entered })
   ResolvingBodies unit supplied -> do
     let checked = case supplied of Just _ -> True; Nothing -> False
-    methods <- composeMethods checked (effectPrototypes unit) (unitBindings unit) (unitReads unit) (maybe [] id supplied)
-    let histories = streamHistories (unitBindings unit) (maybe [] id supplied)
+    (methods, histories) <- composeMethods checked (unitBindings unit) (unitReads unit) (maybe [] id supplied)
     pure (AwaitingGraph (PendingComposition unit checked methods histories))
   BuildingStructure pending@(PendingComposition unit _ methods histories) -> do
     (prototype, written, readers) <- diagnostic (buildStructure (unitPlan unit) (unitAssembly unit) methods)
@@ -131,7 +132,7 @@ beginCompositionRows namespace specifications tree rows targets = do
     AwaitingBodies unit -> pure unit
     _ -> Left "Composition did not reach the interface checkpoint"
 
-prepareComposition :: Unit -> Maybe [(String, MethodShape String)] -> Either String PendingComposition
+prepareComposition :: Unit -> Maybe [(String, HandlerShape)] -> Either String PendingComposition
 prepareComposition unit shapes = do
   state <- settleComposition (ResolvingBodies unit shapes)
   case state of
@@ -148,6 +149,16 @@ completeComposition pending = do
 -- ========================================================================
 -- 声明关系与方法角色
 -- ========================================================================
+
+-- 每个原始生产方最多有一个元素类型。Scoped 的 open 和 close 共用该类型。
+rawDeclaration :: EffectSpec -> Either String (RawType, EffectSpec)
+rawDeclaration specification = case typing specification of
+  WithRaw _ (WithRaw _ _) -> Left ("Duplicate raw annotation on " ++ name specification)
+  WithRaw element target
+    | Registration.effectKind target `elem` [ExcuKind, ScopedKind, PureKind, StreamKind] ->
+        Right (element, specification {typing = target})
+    | otherwise -> Left ("Only Excu, Scoped, Pure or Stream can declare raw output: " ++ name specification)
+  _ -> Right (RawString, specification)
 
 -- 注册关系的标准解析：同时完成注册级检查。之后的绑定与输出只读取这些事实，不再自行推导。
 buildEffectProtos :: [EffectSpec] -> Either (PrototypeError String) [EffectProto String]
@@ -491,61 +502,58 @@ buildEffectProtos specifications = do
 -- 接口能力、读取路由与方法组成
 -- ========================================================================
 
--- 结构分析给出每个 handler 方法体的结构：@T 是按表示类型的读取，%raw 是 rawinput。
--- 每个绑定按自己的路由把它们换成 effect 方法调用，前面接上驱动与 Input 前驱，得到 effect 方法的结构。
--- 同时检查 handler 读取的表示类型都有声明，rawinput 只用于挂接的 parser，声明的读取都被方法体或控制流使用。
-composeMethods :: Bool -> [EffectProto String] -> [Binding] -> [(String, [String])] -> [(String, MethodShape String)]
-               -> Either String [(String, MethodShape String)]
-composeMethods checkReads effects bindings required handlerShapes = do
+-- 每次绑定按自己的路由解析读取，在方法体前接上驱动与 Input 前驱。
+-- 同一次解析还给出实际读取的契约，用于检查未使用的声明及决定哪些持续资产保留历史。
+composeMethods :: Bool -> [Binding] -> [(String, [String])] -> [(String, HandlerShape)]
+               -> Either String ([(String, MethodShape String)], [String])
+composeMethods checkReads bindings required handlerShapes = do
   composed <- mapM compose bindings
   when checkReads $ mapM_ (checkUsed composed) required
-  pure [(bindingMethod binding, shape) | (binding, shape, _) <- composed]
+  let methods = [(bindingMethod binding, shape) | (binding, shape, _) <- composed]
+      histories = nub [contract | (_, _, uses) <- composed, (ReadHistory, contract) <- uses]
+  pure (methods, histories)
   where
     compose binding = do
-      let body = maybe Empty id (lookup (bindingHandler binding) handlerShapes)
-      (mapped, contracts) <- resolve binding body
-      pure (binding, sequenceShape (map (Call Invoke) (bindingCalls binding) ++ [mapped]), contracts)
+      let body = maybe NoReads id (lookup (bindingHandler binding) handlerShapes)
+      (mapped, uses) <- resolve binding body
+      pure (binding, sequenceShape (map (Call Invoke) (bindingCalls binding) ++ [mapped]), uses)
     resolve binding shape = case shape of
-      Empty -> pure (Empty, [])
-      Call _ ('@' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
-        Just (contractType, reader) -> pure (Call ReadCurrent reader, [contractType])
-        Nothing -> Left ("Handler " ++ bindingHandler binding ++ " reads " ++ typeText ++ " in " ++ bindingEffect binding
-          ++ ", whose demands give " ++ describe (bindingRoutes binding)
-          ++ "; declare requires/streams for an asset of that representation")
-      -- stream @T：同一路由的 x:xs 读取，方法图上是对读取方法的 ReadHistory 引用；只允许 streams 读取的持续资产。
-      Call _ ('~' : typeText) -> case lookup (normalizeType typeText) (bindingRoutes binding) of
-        Just (contractType, reader)
-          | streamed binding contractType -> pure (Call ReadHistory reader, [contractType])
-          | otherwise -> Left ("Handler " ++ bindingHandler binding ++ " reads " ++ typeText ++ " with stream in "
-              ++ bindingEffect binding ++ ", but " ++ contractType ++ " is not a continuous asset read with streams"
-              ++ "; use require for a single value, or declare streams " ++ show contractType)
-        Nothing -> Left ("Handler " ++ bindingHandler binding ++ " streams " ++ typeText ++ " in " ++ bindingEffect binding
-          ++ ", whose demands give " ++ describe (bindingRoutes binding)
-          ++ "; declare streams for a continuous asset of that representation")
-      -- rawinput：挂在 Stream 下是来源交进来的这一条（Deliver），挂在原子句柄下是句柄本次的输出（ReadOutput）。
-      Call _ "%raw" -> case bindingRaw binding of
-        Just source@(RawStream _) -> pure (Call Deliver (rawMethod source), [])
-        Just source -> pure (Call ReadOutput (rawMethod source), [])
-        Nothing -> Left ("Handler " ++ bindingHandler binding ++ " uses rawinput in " ++ bindingEffect binding
+      NoReads -> pure (Empty, [])
+      ReadFrom (AssetValue ty) -> do
+        route <- routeFor ty " reads " "declare requires/streams for an asset of that representation"
+        pure (reading ReadCurrent route)
+      ReadFrom (AssetHistory ty) -> do
+        route <- routeFor ty " streams " "declare streams for a continuous asset of that representation"
+        unless (routeView route == CurrentAndHistory) $
+          Left (handler ++ " reads " ++ reference ty ++ " with stream in " ++ bindingEffect binding
+            ++ ", but " ++ routeContract route ++ " is not a continuous asset read with streams"
+            ++ "; use require for a single value, or declare streams " ++ show (routeContract route))
+        pure (reading ReadHistory route)
+      ReadFrom RawInput -> case bindingRaw binding of
+        Just (RawStream method) -> pure (Call Deliver method, [])
+        Just (RawList method) -> pure (Call ReadOutput method, [])
+        Nothing -> Left (handler ++ " uses rawinput in " ++ bindingEffect binding
           ++ "; rawinput requires an attached Context parser or a Pure with a valid input")
-      Call kind other -> pure (Call kind other, [])
-      Sequence children -> combine Sequence children
-      Choice children -> combine Choice children
-      Recover body recovery -> do
+      ReadSequence children -> combine Sequence children
+      ReadChoice children -> combine Choice children
+      ReadRecover body recovery -> do
         (left, first) <- resolve binding body
         (right, second) <- resolve binding recovery
         pure (Recover left right, first ++ second)
       where
+        handler = "Handler " ++ bindingHandler binding
+        reading kind route = (Call kind (routeReader route), [(kind, routeContract route)])
+        routeFor ty verb hint = case find ((== ty) . routeRepresentation) (bindingRoutes binding) of
+          Just route -> pure route
+          Nothing -> Left (handler ++ verb ++ reference ty ++ " in " ++ bindingEffect binding
+            ++ ", whose demands give " ++ describe (bindingRoutes binding) ++ "; " ++ hint)
         combine constructor children = do
           resolved <- mapM (resolve binding) children
           pure (constructor (map fst resolved), concatMap snd resolved)
-    streamed binding contractType = or
-      [ demandAccess demand == StreamAccess && demandContract demand == contractType
-      | effect <- effects, effectName effect == bindingEffect binding, demand <- effectDemands effect ]
     describe [] = "no readable asset"
-    describe routes = intercalate ", " [representation' ++ " (" ++ contractType ++ ")" | (representation', (contractType, _)) <- routes]
+    describe routes = intercalate ", " [reference (routeRepresentation route) ++ " (" ++ routeContract route ++ ")" | route <- routes]
     checkUsed composed (effect, contracts) = do
-      let used = nub (concat [read' | (binding, _, read') <- composed, bindingEffect binding == effect])
+      let used = [contract | (binding, _, uses) <- composed, bindingEffect binding == effect, (_, contract) <- uses]
           missing = filter (`notElem` used) contracts
       unless (null missing) $ Left ("Effect " ++ effect ++ " declares asset(s) its handlers never read: "
         ++ intercalate ", " missing ++ "; read them with require in the handler or remove the demands")
@@ -556,23 +564,6 @@ composeMethods checkReads effects bindings required handlerShapes = do
     flatten Empty = []
     flatten (Sequence children) = children
     flatten shape = [shape]
-
--- 算法说明 v1（2026-11-21）：x:xs 读取的契约。每个绑定按自己的路由把方法体中的 ~T 换成契约；
--- 读取是否合法已由 composeMethods 检查，这里只收集，供运行时决定哪些会话从开头保留交付。
-streamHistories :: [Binding] -> [(String, MethodShape String)] -> [String]
-streamHistories bindings handlerShapes = nub
-  [ contractType
-  | binding <- bindings
-  , Just body <- [lookup (bindingHandler binding) handlerShapes]
-  , typeText <- streamed body
-  , Just (contractType, _) <- [lookup (normalizeType typeText) (bindingRoutes binding)] ]
-  where
-    streamed shape = case shape of
-      Call _ ('~' : typeText) -> [typeText]
-      Sequence children -> concatMap streamed children
-      Choice children -> concatMap streamed children
-      Recover body recovery -> streamed body ++ streamed recovery
-      _ -> []
 
 -- 被 x:xs 读取的契约，标在生产它的持续 Context 上；其余 effect 保持 effectProto 的默认值。
 markHistories :: [String] -> Prototype String -> Prototype String
@@ -1559,22 +1550,23 @@ contextReader _ = Nothing
 
 
 -- 注册只在此解释一次。Injector 消费方法、结果与操作角色，Names 只拼写已选角色的名字。
-declareEffects :: [EffectSpec] -> [EffectDeclaration]
+declareEffects :: [(RawType, EffectSpec)] -> [EffectDeclaration]
 declareEffects = map declare
   where
-    declare specification = EffectDeclaration (name specification) (entryMethod specification) (contextAsset (typing specification))
+    declare (element, specification) = EffectDeclaration (name specification) (entryMethod specification) (contextAsset (typing specification))
       [(method, handler, operation specification method) | (method, handler) <- handlerBindings specification]
-      (NativeType (result specification))
+      (NativeType (result element specification)) element
       (case typing specification of Error { handles = matched } -> Just matched; _ -> Nothing)
       (case typing specification of Middleware { intercept = intercepted } -> intercepted; _ -> [])
-    result specification = case typing specification of
-      Pure _ -> "[String]"
-      Excu _ -> "[String]"
-      Scoped {} -> "[String]"
+    result element specification = case typing specification of
+      Pure _ -> list element
+      Excu _ -> list element
+      Scoped {} -> list element
       Error {} -> "()"
       Middleware {} -> "[String]"
       Stream _ -> "()"
       Context { asset = declared } -> reference (representation declared)
+    list element = "[" ++ rawName element ++ "]"
     operation specification method = case typing specification of
       Excu _ -> AtomicOperation
       Scoped _ _ | Just method == entryMethod specification -> OpenResource

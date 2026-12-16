@@ -18,7 +18,7 @@
 
 ## 固定形式：资产是一阶、单态、有限的积
 
-原始边界只有文本：`rawinput`、`rawoutput` 与 `rawemit` 都是 `String`／`[String]`。Context 的 parser 是文本变成业务值的唯一位置，它把一份原始输入细化为表示类型的值；字段可以是解析后的基础值，消费方读到的就是这个值，不再各自解析。`Types.hs` 只写单构造器的表示类型，gen 在生成期分两层检查，不符合即报错：
+[原始输入输出](CORE_DESIGN.md#raw-types)传递同一基础类型的一批值。Context 的 parser 可以解析文本，也可以直接将上游交付的数值构造成资产，例如把一个 `Double` 包成 `Temperature`。同一构造器的不同字段可以有不同类型，例如 `data Reading = Reading String Double Bool`。`Types.hs` 只写单构造器的表示类型，gen 在生成期分两层检查。
 
 | 规则 | 拒绝的写法 | 检查方 |
 | --- | --- | --- |

@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -41,7 +41,7 @@ data MethodGen = RunLocateFileGen | RunValidateFileNameGen | GetFileNameGen | Re
 instance SDK.NFData MethodGen
 
 -- handler locateFile：绑定到 LocateFile。
-type LocateFileLayer m = (SDK.RawOutputs m, SDK.Raises LocateFileError m, MonadIO m)
+type LocateFileLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises LocateFileError m, MonadIO m)
 class LocateFileHandler m where
   locateFile :: m [String]
 
@@ -51,7 +51,7 @@ newtype LocateFileError = LocateFileError String
 instance SDK.HandlerError LocateFileError Errors where raised (LocateFileError description) = (LocateFileFailure, description)
 
 -- handler validateFileName：绑定到 ValidateFileName。
-type ValidateFileNameLayer m = (SDK.Raw m, SDK.RawOutputs m, SDK.Raises ValidateFileNameError m, Monad m)
+type ValidateFileNameLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises ValidateFileNameError m, Monad m)
 class ValidateFileNameHandler m where
   validateFileName :: m [String]
 
@@ -61,7 +61,7 @@ newtype ValidateFileNameError = ValidateFileNameError String
 instance SDK.HandlerError ValidateFileNameError Errors where raised (ValidateFileNameError description) = (ValidateFileNameFailure, description)
 
 -- handler parseFileName：绑定到 FileLocation。
-type ParseFileNameLayer m = (SDK.Raw m, SDK.Raises ParseFileNameError m, MonadIO m)
+type ParseFileNameLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseFileNameError m, MonadIO m)
 class ParseFileNameHandler m where
   parseFileName :: m [Char]
 
@@ -81,7 +81,7 @@ newtype AcquireFileError = AcquireFileError String
 instance SDK.HandlerError AcquireFileError Errors where raised (AcquireFileError description) = (AcquireFileFailure, description)
 
 -- handler openSession：绑定到 FileSession。
-type OpenSessionLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.Raises OpenSessionError m, MonadIO m)
+type OpenSessionLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises OpenSessionError m, MonadIO m)
 class OpenSessionHandler m where
   openSession :: m [String]
 
@@ -91,7 +91,7 @@ newtype OpenSessionError = OpenSessionError String
 instance SDK.HandlerError OpenSessionError Errors where raised (OpenSessionError description) = (OpenSessionFailure, description)
 
 -- handler closeSession：绑定到 FileSession。
-type CloseSessionLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.Raises CloseSessionError m, MonadIO m)
+type CloseSessionLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises CloseSessionError m, MonadIO m)
 class CloseSessionHandler m where
   closeSession :: m [String]
 
@@ -121,7 +121,7 @@ newtype ResolveFileSessionError = ResolveFileSessionError String
 instance SDK.HandlerError ResolveFileSessionError Errors where raised (ResolveFileSessionError description) = (ResolveFileSessionFailure, description)
 
 -- handler readFileContent：绑定到 ReadFile。
-type ReadFileContentLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.Raises ReadFileContentError m, MonadIO m)
+type ReadFileContentLayer m = (SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises ReadFileContentError m, MonadIO m)
 class ReadFileContentHandler m where
   readFileContent :: m [String]
 
@@ -131,7 +131,7 @@ newtype ReadFileContentError = ReadFileContentError String
 instance SDK.HandlerError ReadFileContentError Errors where raised (ReadFileContentError description) = (ReadFileContentFailure, description)
 
 -- handler parseBlankText：绑定到 BlankText。
-type ParseBlankTextLayer m = (SDK.Raw m, SDK.Raises ParseBlankTextError m, MonadIO m)
+type ParseBlankTextLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseBlankTextError m, MonadIO m)
 class ParseBlankTextHandler m where
   parseBlankText :: m EmptyText
 
@@ -141,7 +141,7 @@ newtype ParseBlankTextError = ParseBlankTextError String
 instance SDK.HandlerError ParseBlankTextError Errors where raised (ParseBlankTextError description) = (ParseBlankTextFailure, description)
 
 -- handler parseWrittenText：绑定到 FilledText。
-type ParseWrittenTextLayer m = (SDK.Raw m, SDK.Raises ParseWrittenTextError m, MonadIO m)
+type ParseWrittenTextLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ParseWrittenTextError m, MonadIO m)
 class ParseWrittenTextHandler m where
   parseWrittenText :: m WrittenText
 
@@ -151,7 +151,7 @@ newtype ParseWrittenTextError = ParseWrittenTextError String
 instance SDK.HandlerError ParseWrittenTextError Errors where raised (ParseWrittenTextError description) = (ParseWrittenTextFailure, description)
 
 -- handler writeFirstLine：绑定到 WriteFirstLine。
-type WriteFirstLineLayer m = (SDK.Reads EmptyText m, SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.Raises WriteFirstLineError m, MonadIO m)
+type WriteFirstLineLayer m = (SDK.Reads EmptyText m, SDK.Reads FileHandle m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises WriteFirstLineError m, MonadIO m)
 class WriteFirstLineHandler m where
   writeFirstLine :: m [String]
 
@@ -161,7 +161,7 @@ newtype WriteFirstLineError = WriteFirstLineError String
 instance SDK.HandlerError WriteFirstLineError Errors where raised (WriteFirstLineError description) = (WriteFirstLineFailure, description)
 
 -- handler appendLine：绑定到 AppendLine。
-type AppendLineLayer m = (SDK.Reads FileHandle m, SDK.Reads WrittenText m, SDK.RawOutputs m, SDK.Raises AppendLineError m, MonadIO m)
+type AppendLineLayer m = (SDK.Reads FileHandle m, SDK.Reads WrittenText m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises AppendLineError m, MonadIO m)
 class AppendLineHandler m where
   appendLine :: m [String]
 

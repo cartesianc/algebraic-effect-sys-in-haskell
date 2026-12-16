@@ -13,6 +13,7 @@ module Framework.Runtime.Protocol
 
 import Control.Monad.Except (MonadError, catchError, throwError)
 import Framework.Language.Handler (Failure(..), Output(..), ErrorReport(..))
+import Framework.Language.Raw (Batch)
 import Framework.Runtime.Identity (ActivationId)
 import Framework.Prototype.Slot (Slot)
 
@@ -48,9 +49,9 @@ class Monad m => ContextStore environment m | m -> environment where
   recordContextInput _ = pure ()
   -- 同一次调用中每个 effect 只执行一次：Excu、Scoped.open 与 Pure 的本次输出，Context 是否已在本次发布。
   -- 记录随调用开始而清空（订阅回调预先记入交付的资产）；诊断与收尾各有自己的记录。
-  recallOutput :: Slot -> m (Maybe [String])
+  recallOutput :: Slot -> m (Maybe Batch)
   recallOutput _ = pure Nothing
-  rememberOutput :: Slot -> [String] -> m ()
+  rememberOutput :: Slot -> Batch -> m ()
   rememberOutput _ _ = pure ()
   -- 锚点为这些 Context 生产：在 Scoped 的 open 中，它的 IO 属于开启输入的生产，与在 Context 里拉取时相同。
   producingFor :: [Slot] -> m value -> m value

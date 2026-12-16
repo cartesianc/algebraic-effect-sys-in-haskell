@@ -1,6 +1,6 @@
 # 组合推导：结构怎样成为执行语义
 
-更新：2026-11-18。组合逻辑是这个框架的核心设计原则：业务写下资产、effect、原子 handler 和 workflow 的关系，SDK 对这些结构进行运算，得到可以检查、生成和执行的含义。本文先说明这项原则，再列出各组合的推导依据；详细协议仍由[主设计](CORE_DESIGN.md)、[图与来源](EFFECT_GRAPH.md)和[Stream 规范](STREAM_LIFELONG.md)分别维护。
+更新于 2026-12-17。组合逻辑是这个框架的核心设计原则：业务写下资产、effect、原子 handler 和 workflow 的关系，SDK 对这些结构进行运算，得到可以检查、生成和执行的含义。本文先说明这项原则，再列出各组合的推导依据；详细协议仍由[主设计](CORE_DESIGN.md)、[图与来源](EFFECT_GRAPH.md)和[Stream 规范](STREAM_LIFELONG.md)分别维护。
 
 <a id="why"></a>
 ## 1. 组合逻辑为什么是框架核心
@@ -15,6 +15,7 @@ handler 描述一次原子操作；业务含义由它绑定的 effect、Input、
 | 声明元素 | 决定解释的关系 | gen 得到的含义 |
 | --- | --- | --- |
 | Context | Input 是普通句柄、Stream，或其链被持续资产驱动；AST 是否已有对应发布位置 | 一次解析、持续来源、独立派生或同次输出复用 |
+| 原始输入 | 直接 Input 交出的元素类型及其类别 | [推导接收方的 RawIn](CORE_DESIGN.md#raw-types)，原子句柄交出整批，Stream 每次交付一项，Pure 可改变输出类型 |
 | 资产读取 | 表示类型、refined asset、访问方式及挂载位置 | 唯一来源路由、固定捕获或按交付驱动 |
 | Scoped 的开启参数 | 引用已有生产还是本次驱动新生产 | 实例共享依据与开启类别；实际身份留到运行时匹配 |
 
@@ -149,7 +150,7 @@ SDK 没有逐一提供 `map`、`filter`、`take`、`share`、`acquireRelease` �
 
 | 行为 | 组合 | 推导 | 驱动 | 规范 |
 | --- | --- | --- | --- | --- |
-| 读取持续资产本次及更早的交付 | `streams "T"`，方法体 `stream @T` | 被历史读取的契约；生产它的 Context 原型标 `effectHistory`，Layer 带 `Streams T` | 历史从本次来源运行的第一条发布算起；读到 `x :> xs`，与 `require @T` 同一固定视图 | [按 x:xs 读取](STREAM_LIFELONG.md#flow) |
+| 读取持续资产本次及更早的交付 | `streams "T"`，方法体 `stream @T` | 被历史读取的契约；生产它的 Context 原型标 `effectHistory`，Layer 带 `Streams T` | 历史从本次来源运行的第一条发布算起；读到 `x :> xs`，与 `require @T` 同一固定视图 | [按 `x :> xs` 读取](STREAM_LIFELONG.md#flow) |
 | 读取已有的值，不生产 | `requires "T"`，方法体 `require @T` | 读取权限与读取路由；gen 只检查 T 有来源 | 先用本次捕获，再读运行级最新值；没有值时只等别的 parallel 分支发布，否则报 `ContextNotInitialized`；不补跑生产 | [Context](CORE_DESIGN.md#context) |
 | 静态证明普通读取无来源 | 已到达的读取在所有已分析路径均无合法供值或捕获 | gen 在来源证明阶段拒绝，并定位读取点 | 不把结构错误交给运行时缺值处理 | [静态无来源诊断](EFFECT_GRAPH.md#missing-source) |
 | 按类型读取，读到哪份由注册决定 | 同一表示类型细化成多份资产；handler 只写 `require @T` | 每个 effect 按“表示类型 + effect”生成读取实例 | 同一个 handler 绑到不同 effect，各自读到 demands 里那份资产 | [Context](CORE_DESIGN.md#context) |
@@ -228,7 +229,7 @@ scope 同样没有 key、寿命或 cleanup 策略的写法。何时开启、与�
 | 来源结束 | 无需写法 | — | 每条发布都已在 rawemit 中同步处理完，`streamEnd` 后 lifelong 的位置直接返回 | [9.4](STREAM_LIFELONG.md#end) | 流的完成 |
 | 结束后或在外部读最新的值 | lifelong 的后继或 lifelong 外写 `requires "T"` | 读取路由 | 读运行级最新值；lifelong 外 `requests` 持续资产时先同步运行到结束 | [9.4](STREAM_LIFELONG.md#end)、[8.2](STREAM_LIFELONG.md#finite-read) | `runLast` |
 
-类比在许多地方并不成立，例如：资产是有唯一来源、按名字细化的业务值；消费是发布者调用栈里的同步回调，回调返回前来源不发布下一条；`require` 读的是当作不变的值，不是订阅；含 lifelong 的程序中任何失败暂按临时规则终止整次运行。跨条的计数、窗口等逻辑用 `stream @T` 读取 x:xs，流结束后的保存尚未设计。
+类比在许多地方并不成立，例如：资产是有唯一来源、按名字细化的业务值；消费是发布者调用栈里的同步回调，回调返回前来源不发布下一条；`require` 读的是当作不变的值，不是订阅；含 lifelong 的程序中任何失败暂按临时规则终止整次运行。跨条的计数、窗口等逻辑用 `stream @T` 读取 `x :> xs`，流结束后的保存尚未设计。
 
 <a id="stream-drive"></a>
 ### 6.3 运行时据哪些事实选择驱动

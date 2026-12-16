@@ -89,7 +89,6 @@ support names unit = unlines (supportHeader ++ captureClasses ++ rootInstances +
     -- 签名中的标签类型不加括号。
     tagType = wrap ++ (if hooked then " hooks" else "") ++ " effect method"
     -- 显式操作交给 Middleware 的捕获点：本标签的类别（notify）或被读取调用的类别（notifyAt）。
-    notifies = if hooked then "(" ++ kindOf ++ " effect kind, " ++ captures ++ " hooks kind, FrameworkTypes.KnownSymbol method) => " else ""
     supportHeader =
       [ ""
       , "-- 以下由 gen 生成。每个 effect 一个类型标签：handler 在标签下执行，"
@@ -153,6 +152,7 @@ support names unit = unlines (supportHeader ++ captureClasses ++ rootInstances +
           , "instance FrameworkRuntime.Hooks (" ++ hookTag ++ " effect) where"
           , "  hook = " ++ hookTag ++ " FrameworkRuntime.currentOperation"
           , ""
+          , "type instance FrameworkRuntime.RawOut (" ++ hookTag ++ " effect) = String"
           , "instance FrameworkRuntime.RawOutputs (" ++ hookTag ++ " effect)"
           , ""
           , "instance (FrameworkRuntime.HandlerError problem FrameworkGenerated.Errors, FrameworkTypes.KnownSymbol effect)"
@@ -216,31 +216,38 @@ support names unit = unlines (supportHeader ++ captureClasses ++ rootInstances +
         , "" ]
       | route <- streamedRoutes unit ]
     -- rawinput 的捕获点：读取方 handler 与读到的值；类别取被读取的那次调用的类别。
+    bindingTag binding = methodTag (show (bindingEffect binding)) (show (bindingHandler binding))
     rawInstances = concat
-      [ [ "instance " ++ context ++ "FrameworkRuntime.Raw " ++ methodTag (show (bindingEffect binding)) (show (bindingHandler binding)) ++ " where"
+      [ [ "instance " ++ context ++ "FrameworkRuntime.Raw " ++ bindingTag binding ++ " where"
+        , "  type RawIn " ++ bindingTag binding ++ " = " ++ rawName element
         , "  rawinput = " ++ capturedRaw binding (wrap ++ " " ++ parenthesized (rawExpression (callSource source)))
         , "" ]
-      | binding <- unitBindings unit, Just source <- [bindingRaw binding] ]
+      | binding <- unitBindings unit, Just source <- [bindingRaw binding], HasRaw element <- bindingCapabilities binding ]
     callSource (RawList method) = RawList (call method)
     callSource (RawStream method) = RawStream method
     capturedRaw binding reading = case bindingRawKind binding of
-      Just kind -> reading ++ " >>= \\value -> value <$ " ++ notifyAt ++ " @" ++ promoted kind ++ " (`FrameworkRuntime.RawInput` value)"
+      Just kind -> reading ++ " >>= \\value -> value <$ " ++ notifyAt ++ " @" ++ promoted kind ++ " (`FrameworkRuntime.RawInput` map FrameworkRuntime.rawText value)"
       _ -> reading
-    -- 能力已经由组合计算确定，handler 只能用 Layer 中的能力；这里给所有标签同一份实现，不重新解释 effect 类别或 demands。
-    -- Middleware 自身的 Hook 标签用 RawOutputs 的默认实现，输出不会再进入 hook。
-    outputInstances
-      | not hooked = ["instance FrameworkRuntime.RawOutputs " ++ tag "effect", ""]
-      | otherwise =
-          [ "instance " ++ notifies ++ "FrameworkRuntime.RawOutputs " ++ tag "effect" ++ " where"
-          , "  rawoutput value = value <$ " ++ notify ++ " (`FrameworkRuntime.RawOutput` value)"
-          , "" ]
+    -- 绑定标签决定输出类型；Middleware 只在观察操作时取得文本，原始值直接交给下游。
+    outputInstances = concat
+      [ let target = bindingTag binding
+            output element = "type instance FrameworkRuntime.RawOut " ++ target ++ " = " ++ rawName element
+        in case capability of
+          WritesRaw element ->
+            [output element, "instance " ++ context ++ "FrameworkRuntime.RawOutputs " ++ target ++ (if hooked then " where" else "")]
+            ++ ["  rawoutput value = value <$ " ++ notify ++ " (`FrameworkRuntime.RawOutput` map FrameworkRuntime.rawText value)" | hooked]
+            ++ [""]
+          EmitsItem element ->
+            [ output element
+            , "instance " ++ context ++ "FrameworkRuntime.Emits " ++ target ++ " where"
+            , "  rawemit value = " ++ (if hooked then notify ++ " (`FrameworkRuntime.RawEmit` FrameworkRuntime.rawText value) >> " else "")
+                ++ wrap ++ " (FrameworkRuntime.emitToParser value)"
+            , "" ]
+          _ -> []
+      | binding <- unitBindings unit, bindingOperation binding /= MiddlewareOperation
+      , capability <- bindingCapabilities binding ]
     endInstances =
-      [ line | anyCapability EmitsItem, line <-
-        [ "instance " ++ notifies ++ "FrameworkRuntime.Emits " ++ tag "effect" ++ " where"
-        , "  rawemit text = " ++ (if hooked then notify ++ " (`FrameworkRuntime.RawEmit` text) >> " else "")
-            ++ wrap ++ " (FrameworkRuntime.emitToParser text)"
-        , "" ] ]
-      ++ [ line | anyCapability EndsSource, line <-
+      [ line | anyCapability EndsSource, line <-
         [ "instance FrameworkRuntime.StreamEnds " ++ tag "effect" ++ " where"
         , "  streamEnd = " ++ wrap ++ " FrameworkRuntime.endSource"
         , "" ] ]
@@ -296,14 +303,14 @@ support names unit = unlines (supportHeader ++ captureClasses ++ rootInstances +
         -- 同一次调用中再次到达时返回本次输出，不重复执行：Excu、Scoped.open 与 Pure 的 list，见 runOnce；
         -- Context 的发布由 callContext 按本次捕获返回。Excu 与 Pure 只有被别的入口调用（前驱、锚点、
         -- 生产分支或选择读取）时才可能在同一次调用里再次到达；没有调用者的入口只从根进入一次，不记录。
-        once binding = ["FrameworkRuntime.runOnce " ++ slot selectedName | bindingResult binding == NativeType "[String]"]
-        reachedAgain binding = [line | bindingMethod binding `elem` reentered, line <- once binding]
+        once = "FrameworkRuntime.runOnce " ++ slot selectedName
+        reachedAgain binding = [once | bindingMethod binding `elem` reentered]
         wrapper binding = case bindingOperation binding of
-          OpenResource -> once binding ++ rootWrapper selectedName ++ scopeWrapper binding "openScope " (" " ++ cleanupOf selectedName)
+          OpenResource -> [once] ++ rootWrapper selectedName ++ scopeWrapper binding "openScope " (" " ++ cleanupOf selectedName)
           -- 没有输出联立分支时，句柄的输出只由 runOnce 记录：atomicHandle 在交出前的那次记录没有读者。
           AtomicOperation
             | null (anchoredBranches binding) -> reachedAgain binding ++ rootWrapper selectedName ++ enteredBy binding
-            | otherwise -> once binding ++ rootWrapper selectedName
+            | otherwise -> [once] ++ rootWrapper selectedName
                 ++ (("FrameworkRuntime.atomicHandle " ++ slot selectedName ++ anchoredOf binding) : enteredBy binding)
           PureOperation -> reachedAgain binding ++ rootWrapper selectedName ++ scoped
           operation -> rootWrapper selectedName ++ case operation of
@@ -315,7 +322,6 @@ support names unit = unlines (supportHeader ++ captureClasses ++ rootInstances +
               ++ "\n      FrameworkGenerated.bound" ++ selectedName]
             ErrorOperation -> entered
             MiddlewareOperation -> entered
-            _ -> entered
         scopeWrapper binding operation cleanup =
           [ "FrameworkRuntime.atomicScope " ++ slot selectedName ++ anchoredOf binding
           , "FrameworkRuntime." ++ operation ++ slot selectedName ++ " FrameworkGenerated.ScopeBindingError" ++ cleanup ] ++ entered
@@ -405,7 +411,7 @@ rawExpression (RawStream _) = "FrameworkRuntime.emittedInput"
 copyExtensions :: [String]
 copyExtensions =
   [ "AllowAmbiguousTypes", "ConstraintKinds", "DataKinds", "FlexibleContexts", "FlexibleInstances", "GeneralizedNewtypeDeriving"
-  , "KindSignatures", "MultiParamTypeClasses", "ScopedTypeVariables", "TypeApplications", "UndecidableInstances" ]
+  , "KindSignatures", "MultiParamTypeClasses", "ScopedTypeVariables", "TypeApplications", "TypeFamilies", "UndecidableInstances" ]
 
 -- 入口对 hooks 多态（类型只出现在约束里）、类型级列表的实例展开。
 middlewareExtensions :: [String]

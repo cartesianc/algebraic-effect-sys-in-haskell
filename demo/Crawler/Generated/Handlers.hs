@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法；SDK 按注册装配上游与读取来源，运行编译 Generated 副本。
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -192,18 +193,44 @@ instance SDK.Reads SessionInfo (Wrap "CrawlSession" method) where
   require = Wrap (SDK.coerce <$> readCrawlSessionInfo)
 
 instance SDK.Raw (Wrap "KeepPageBody" "dropBlankBodies") where
+  type RawIn (Wrap "KeepPageBody" "dropBlankBodies") = String
   rawinput = Wrap runFetchPage
 
 instance SDK.Raw (Wrap "ExtractPage" "extractSummary") where
+  type RawIn (Wrap "ExtractPage" "extractSummary") = String
   rawinput = Wrap runKeepPageBody
 
 instance SDK.Raw (Wrap "KeepLinkedPageBody" "dropBlankBodies") where
+  type RawIn (Wrap "KeepLinkedPageBody" "dropBlankBodies") = String
   rawinput = Wrap runFetchLinkedPage
 
 instance SDK.Raw (Wrap "ExtractLinkedPage" "extractSummary") where
+  type RawIn (Wrap "ExtractLinkedPage" "extractSummary") = String
   rawinput = Wrap runKeepLinkedPageBody
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "FetchPage" "fetchPage") = String
+instance SDK.RawOutputs (Wrap "FetchPage" "fetchPage")
+
+type instance SDK.RawOut (Wrap "KeepPageBody" "dropBlankBodies") = String
+instance SDK.RawOutputs (Wrap "KeepPageBody" "dropBlankBodies")
+
+type instance SDK.RawOut (Wrap "PrintPage" "printSummary") = String
+instance SDK.RawOutputs (Wrap "PrintPage" "printSummary")
+
+type instance SDK.RawOut (Wrap "FetchLinkedPage" "fetchPage") = String
+instance SDK.RawOutputs (Wrap "FetchLinkedPage" "fetchPage")
+
+type instance SDK.RawOut (Wrap "KeepLinkedPageBody" "dropBlankBodies") = String
+instance SDK.RawOutputs (Wrap "KeepLinkedPageBody" "dropBlankBodies")
+
+type instance SDK.RawOut (Wrap "PrintLinkedPage" "printSummary") = String
+instance SDK.RawOutputs (Wrap "PrintLinkedPage" "printSummary")
+
+type instance SDK.RawOut (Wrap "CrawlSession" "openSession") = String
+instance SDK.RawOutputs (Wrap "CrawlSession" "openSession")
+
+type instance SDK.RawOut (Wrap "CrawlSession" "closeSession") = String
+instance SDK.RawOutputs (Wrap "CrawlSession" "closeSession")
 
 getStartURL :: Effects.App Effects.StartURL
 getStartURL =

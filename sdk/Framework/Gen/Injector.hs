@@ -33,8 +33,7 @@ bindProgram namespace prepared declarations assembly controlled = do
       , unitBindings =
           [ Binding (declarationName specification) method handler' (beforeOf unit specification method)
               (if readsRaw specification method then rawSource unit specification else Nothing)
-              [ (normalizeType (typeSpelling (routeType route)), (routeContract route, routeReader route))
-              | route <- unitRoutes unit, routeEffect route == declarationName specification ]
+              [route | route <- unitRoutes unit, routeEffect route == declarationName specification]
               (entryResult specification) (entryOperation specification method) (layerOf unit specification method)
               (captureKindOf declarations (kindOf specification)) (rawKindOf specification method >>= captureKindOf declarations)
           | specification <- declarations, (method, handler') <- [(method, handler) | (method, handler, _) <- declarationBindings specification] ]
@@ -76,18 +75,16 @@ bindProgram namespace prepared declarations assembly controlled = do
     typeSpelling (NativeType selected) = selected
     typeSpelling (RefinedType selected) = selected
 
-    readValueType :: Unit -> ResolvedDemand -> ValueType
-    readValueType unit resolved = NativeType (representationOf unit (demandContract resolved))
-
     routeOf :: Unit -> EffectDeclaration -> ResolvedDemand -> ReadRoute
-    routeOf unit specification resolved = ReadRoute (declarationName specification) (readValueType unit resolved)
+    routeOf unit specification resolved = ReadRoute (declarationName specification) (readType unit resolved)
       contractType producer (readerOf unit producer) view
       where
         contractType = demandContract resolved
         producer = demandProvider resolved
         view
-          | continuousContract unit contractType = ContinuousView
-          | otherwise = ValueView
+          | continuousContract unit contractType
+          , streamsContract unit (declarationName specification) contractType = CurrentAndHistory
+          | otherwise = CurrentOnly
 
     entryResult specification = case declarationAsset specification of
       Just declared -> RefinedType (contractOf declared)
@@ -111,15 +108,11 @@ bindProgram namespace prepared declarations assembly controlled = do
       | declared <- unitAssets unit, assetContract declared == contractType ]
 
     -- 契约读到的表示类型就是资产声明的表示类型。
-    representationOf :: Unit -> String -> String
-    representationOf unit contractType =
-      case [reference (assetRepresentation declared) | declared <- unitAssets unit, assetContract declared == contractType] of
+    readType :: Unit -> ResolvedDemand -> TypeRef
+    readType unit resolved =
+      case [assetRepresentation declared | declared <- unitAssets unit, assetContract declared == demandContract resolved] of
         found : _ -> found
-        [] -> error ("Validated demand has no asset: " ++ contractType)
-
-    -- 读取方式影响驱动关系，不改变资产表示；本轮交付和有限读取都捕获声明的同一个 T。
-    readType :: Unit -> ResolvedDemand -> String
-    readType unit resolved = representationOf unit (demandContract resolved)
+        [] -> error ("Validated demand has no asset: " ++ demandContract resolved)
 
     readDemands :: Unit -> String -> [ResolvedDemand]
     readDemands unit selectedName = nubBy (\left right -> demandContract left == demandContract right)
@@ -298,16 +291,16 @@ bindProgram namespace prepared declarations assembly controlled = do
 
     layerOf :: Unit -> EffectDeclaration -> String -> [Capability]
     layerOf unit specification method
-      | kindOf specification == MiddlewareKind = [ObservesHooks, WritesRaw, IOMonad]
+      | kindOf specification == MiddlewareKind = [ObservesHooks, WritesRaw RawString, IOMonad]
       | otherwise = map ReadsType
       (sortOn typeSpelling (nub [routeType route | route <- unitRoutes unit, routeEffect route == declarationName specification]))
       -- x:xs 读取：只给以 streams 读取持续资产的路由，由声明决定，首次生成契约时即确定。
       ++ map StreamsType (sortOn typeSpelling (nub
-          [ routeType route | route <- unitRoutes unit, routeEffect route == declarationName specification
-          , routeView route == ContinuousView, streamsContract unit (declarationName specification) (routeContract route) ]))
-      ++ [HasRaw | readsRaw specification method, Just _ <- [rawSource unit specification]]
-      ++ [WritesRaw | resultOf specification == NativeType "[String]"]
-      ++ (if kindOf specification == StreamKind then [EmitsItem, EndsSource, MasksExceptions] else [])
+          [routeType route | route <- streamedRoutes unit, routeEffect route == declarationName specification]))
+      ++ [HasRaw (declarationRawType (specOf unit (inputOf specification)))
+          | readsRaw specification method, Just _ <- [rawSource unit specification]]
+      ++ [WritesRaw (declarationRawType specification) | kindOf specification `elem` [PureKind, ExcuKind, ScopedKind]]
+      ++ (if kindOf specification == StreamKind then [EmitsItem (declarationRawType specification), EndsSource, MasksExceptions] else [])
       ++ [EndsSubscription | consumesStream unit specification]
       ++ [if kindOf specification == PureKind then PureMonad else IOMonad]
 
@@ -351,9 +344,9 @@ bindProgram namespace prepared declarations assembly controlled = do
         describeCapability capability = case capability of
           ReadsType value -> "SDK.Reads (" ++ typeSpelling value ++ ") m"
           StreamsType value -> "SDK.Streams (" ++ typeSpelling value ++ ") m"
-          HasRaw -> "SDK.Raw m"
-          WritesRaw -> "SDK.RawOutputs m"
-          EmitsItem -> "SDK.Emits m"
+          HasRaw element -> "SDK.Raw m, SDK.RawIn m ~ " ++ rawName element
+          WritesRaw element -> "SDK.RawOutputs m, SDK.RawOut m ~ " ++ rawName element
+          EmitsItem element -> "SDK.Emits m, SDK.RawOut m ~ " ++ rawName element
           EndsSource -> "SDK.StreamEnds m"
           MasksExceptions -> "SDK.MonadMask m"
           EndsSubscription -> "SDK.EndsStream m"
@@ -364,10 +357,10 @@ bindProgram namespace prepared declarations assembly controlled = do
     -- 一个 effect 内每种表示类型至多出现一次；同类型的两个值需要角色类型（待定）。
     checkRepresentations :: Unit -> EffectDeclaration -> Either String ()
     checkRepresentations unit specification = do
-      let keys = [(normalizeType (readType unit resolved), demandContract resolved) | resolved <- readDemands unit (declarationName specification)]
+      let keys = [(readType unit resolved, demandContract resolved) | resolved <- readDemands unit (declarationName specification)]
       case [representation' | (representation', _) <- keys, length (filter ((== representation') . fst) keys) > 1] of
         representation' : _ -> Left ("Effect " ++ declarationName specification ++ " reads several assets of representation "
-          ++ representation' ++ " (" ++ intercalate ", " [contractType | (key, contractType) <- keys, key == representation']
+          ++ reference representation' ++ " (" ++ intercalate ", " [contractType | (key, contractType) <- keys, key == representation']
           ++ "); one effect reads each representation type at most once")
         [] -> pure ()
 

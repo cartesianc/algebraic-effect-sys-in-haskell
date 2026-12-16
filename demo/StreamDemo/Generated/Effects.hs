@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -33,7 +33,7 @@ data MethodGen = OpenSensorLinkGen | CloseSensorLinkGen | NextTemperatureFeedGen
 instance SDK.NFData MethodGen
 
 -- handler connectSensor：绑定到 SensorLink。
-type ConnectSensorLayer m = (SDK.RawOutputs m, SDK.Raises ConnectSensorError m, MonadIO m)
+type ConnectSensorLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises ConnectSensorError m, MonadIO m)
 class ConnectSensorHandler m where
   connectSensor :: m [String]
 
@@ -43,7 +43,7 @@ newtype ConnectSensorError = ConnectSensorError String
 instance SDK.HandlerError ConnectSensorError Errors where raised (ConnectSensorError description) = (ConnectSensorFailure, description)
 
 -- handler disconnectSensor：绑定到 SensorLink。
-type DisconnectSensorLayer m = (SDK.RawOutputs m, SDK.Raises DisconnectSensorError m, MonadIO m)
+type DisconnectSensorLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises DisconnectSensorError m, MonadIO m)
 class DisconnectSensorHandler m where
   disconnectSensor :: m [String]
 
@@ -53,7 +53,7 @@ newtype DisconnectSensorError = DisconnectSensorError String
 instance SDK.HandlerError DisconnectSensorError Errors where raised (DisconnectSensorError description) = (DisconnectSensorFailure, description)
 
 -- handler nextReading：绑定到 TemperatureFeed。
-type NextReadingLayer m = (SDK.Emits m, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextReadingError m, MonadIO m)
+type NextReadingLayer m = (SDK.Emits m, SDK.RawOut m ~ Double, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextReadingError m, MonadIO m)
 class NextReadingHandler m where
   nextReading :: m ()
 
@@ -63,7 +63,7 @@ newtype NextReadingError = NextReadingError String
 instance SDK.HandlerError NextReadingError Errors where raised (NextReadingError description) = (NextReadingFailure, description)
 
 -- handler parseTemperature：绑定到 TemperatureParser。
-type ParseTemperatureLayer m = (SDK.Raw m, SDK.Raises ParseTemperatureError m, MonadIO m)
+type ParseTemperatureLayer m = (SDK.Raw m, SDK.RawIn m ~ Double, SDK.Raises ParseTemperatureError m, MonadIO m)
 class ParseTemperatureHandler m where
   parseTemperature :: m Temperature
 
@@ -73,7 +73,7 @@ newtype ParseTemperatureError = ParseTemperatureError String
 instance SDK.HandlerError ParseTemperatureError Errors where raised (ParseTemperatureError description) = (ParseTemperatureFailure, description)
 
 -- handler nextBeat：绑定到 HeartbeatClock。
-type NextBeatLayer m = (SDK.Emits m, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextBeatError m, MonadIO m)
+type NextBeatLayer m = (SDK.Emits m, SDK.RawOut m ~ Int, SDK.StreamEnds m, SDK.MonadMask m, SDK.Raises NextBeatError m, MonadIO m)
 class NextBeatHandler m where
   nextBeat :: m ()
 
@@ -83,7 +83,7 @@ newtype NextBeatError = NextBeatError String
 instance SDK.HandlerError NextBeatError Errors where raised (NextBeatError description) = (NextBeatFailure, description)
 
 -- handler parseBeat：绑定到 Heartbeat。
-type ParseBeatLayer m = (SDK.Raw m, SDK.Raises ParseBeatError m, MonadIO m)
+type ParseBeatLayer m = (SDK.Raw m, SDK.RawIn m ~ Int, SDK.Raises ParseBeatError m, MonadIO m)
 class ParseBeatHandler m where
   parseBeat :: m Tick
 
@@ -93,7 +93,7 @@ newtype ParseBeatError = ParseBeatError String
 instance SDK.HandlerError ParseBeatError Errors where raised (ParseBeatError description) = (ParseBeatFailure, description)
 
 -- handler announce：绑定到 Announce。
-type AnnounceLayer m = (SDK.RawOutputs m, SDK.Raises AnnounceError m, MonadIO m)
+type AnnounceLayer m = (SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises AnnounceError m, MonadIO m)
 class AnnounceHandler m where
   announce :: m [String]
 
@@ -103,7 +103,7 @@ newtype AnnounceError = AnnounceError String
 instance SDK.HandlerError AnnounceError Errors where raised (AnnounceError description) = (AnnounceFailure, description)
 
 -- handler showTemperature：绑定到 ShowTemperature。
-type ShowTemperatureLayer m = (SDK.Reads Temperature m, SDK.Streams Temperature m, SDK.RawOutputs m, SDK.EndsStream m, SDK.Raises ShowTemperatureError m, MonadIO m)
+type ShowTemperatureLayer m = (SDK.Reads Temperature m, SDK.Streams Temperature m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.EndsStream m, SDK.Raises ShowTemperatureError m, MonadIO m)
 class ShowTemperatureHandler m where
   showTemperature :: m [String]
 
@@ -113,7 +113,7 @@ newtype ShowTemperatureError = ShowTemperatureError String
 instance SDK.HandlerError ShowTemperatureError Errors where raised (ShowTemperatureError description) = (ShowTemperatureFailure, description)
 
 -- handler checkTrend：绑定到 CheckTrend。
-type CheckTrendLayer m = (SDK.Reads Temperature m, SDK.Streams Temperature m, SDK.RawOutputs m, SDK.EndsStream m, SDK.Raises CheckTrendError m, MonadIO m)
+type CheckTrendLayer m = (SDK.Reads Temperature m, SDK.Streams Temperature m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.EndsStream m, SDK.Raises CheckTrendError m, MonadIO m)
 class CheckTrendHandler m where
   checkTrend :: m [String]
 
@@ -123,7 +123,7 @@ newtype CheckTrendError = CheckTrendError String
 instance SDK.HandlerError CheckTrendError Errors where raised (CheckTrendError description) = (CheckTrendFailure, description)
 
 -- handler reportHeartbeat：绑定到 ReportHeartbeat。
-type ReportHeartbeatLayer m = (SDK.Reads Tick m, SDK.Streams Tick m, SDK.RawOutputs m, SDK.EndsStream m, SDK.Raises ReportHeartbeatError m, MonadIO m)
+type ReportHeartbeatLayer m = (SDK.Reads Tick m, SDK.Streams Tick m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.EndsStream m, SDK.Raises ReportHeartbeatError m, MonadIO m)
 class ReportHeartbeatHandler m where
   reportHeartbeat :: m [String]
 

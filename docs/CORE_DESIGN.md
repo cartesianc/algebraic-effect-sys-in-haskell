@@ -12,7 +12,7 @@
 
 | 范围 | 状态 | 详细规范 |
 | --- | --- | --- |
-| Pure、Excu、Scoped、Error、Context；有限 workflow | 当前已实现；原子句柄与 Pure 交出 `[String]`，Pure 是生产链中的值变换（2026-11-12）；Error 的驱动链仍待设计 | [运行语义](CORE_DESIGN.md#runtime) |
+| Pure、Excu、Scoped、Error、Context；有限 workflow | 当前已实现；原子句柄与 Pure 交出 `[a]`，Pure 是生产链中的值变换（2026-11-12）；Error 的驱动链仍待设计 | [运行语义](CORE_DESIGN.md#runtime) |
 | 统一 Prototype、运行图与静态来源 | Stage 1/2 已实现；缺值等待改由 gen 写明的并行分支决定（[闭包模型](NEXT_STAGES.md#closure-1)） | [图与来源](EFFECT_GRAPH.md) |
 | 普通 require 共享供值 | 运行级最新值与固定捕获已实现；缺值只等别的 parallel 分支，gen 只做来源检查 | [共享发布与固定捕获](#await-visibility) |
 | scope 的单例与多例：`requires` 引用已有的一次生产、`requests` 发起新的生产，由此决定实例的共享与清理；按可达性回收、运行结束关闭、close 可选 | 已实现（2026-11-13） | [单例与多例](#scope-identity)、[按可达性回收](#scope-gc) |
@@ -167,7 +167,7 @@ SDK 将 effect、资产与 workflow 作为结构数据运算，推出类型能�
 
 **值操作**由 Context 的生产、解析与资产承载，消费方通过 demands 声明驱动与读取。生产链中对句柄输出的纯变换（去重、排序、过滤）由 Pure 承担，Context 只做细化解析。requests 在入口驱动生产，require 按既有来源与捕获读取，不生产，还没有值时等待发布；持续资产可读取本条值，也可在声明 `streams` 后读取截至本条的固定历史；驱动关系决定何时再次执行。handler 用原生 ADT 模式匹配和计算处理这些值；值只经资产流动，跨 handler 的业务产值通过 Context 发布。资产来源与 scope 的资源关闭归属分别管理。
 
-两者通过 Context 衔接：Excu.handler／Scoped.open 交出的 `[String]` 交给挂接的 Context 解析为业务资产，中间可以经过一串 Pure；Stream 的原始输入交给挂在它下面的 Context 解析，写法与挂在原子句柄下的 Context 相同。比如 FileDemo 中，`readFileContent` 执行读取操作，挂在它下面的 `parseBlankText`、`parseWrittenText` 用 `rawinput` 把同一次读取结果分别解析为 `FileBlank`（文件为空）或 `FileWritten`（非空时的全文），消费方通过 `requires "FileBlank"` 或 `requires "FileWritten"` 读取。前驱关系和资产读取关系都能从注册与 handler 的读取中读出，详见[普通资产的生产：requests 与输出联立](#request-production)与[持续生产](#stream)。
+两者通过 Context 衔接：Excu.handler／Scoped.open 交出的 `[a]` 交给挂接的 Context 解析为业务资产，中间可以经过一串 Pure；Stream 的原始输入交给挂在它下面的 Context 解析，写法与挂在原子句柄下的 Context 相同。比如 FileDemo 中，`readFileContent` 执行读取操作，挂在它下面的 `parseBlankText`、`parseWrittenText` 用 `rawinput` 把同一次读取结果分别解析为 `FileBlank`（文件为空）或 `FileWritten`（非空时的全文），消费方通过 `requires "FileBlank"` 或 `requires "FileWritten"` 读取。前驱关系和资产读取关系都能从注册与 handler 的读取中读出，详见[普通资产的生产：requests 与输出联立](#request-production)与[持续生产](#stream)。
 
 这种分离是职责与契约的划分，不新增独立 impl 层。值操作写在 handler 方法体内，业务模块顶层不定义普通函数，见[源码资产约束](ASSETS.md)；同一个 handler 可以先读取，再用读到的值完成原子操作。
 
@@ -245,7 +245,7 @@ gen 分开处理结构共享、同次输出复用与 scope 实例共享。相同
 
 | 编译器中的概念 | 框架中的对应 |
 | --- | --- |
-| 词元 | 原子句柄与 Pure 交出的 `[String]`，Stream 的原始输入 |
+| 词元 | 原子句柄与 Pure 交出的 `[a]`，Stream 的原始输入 |
 | parser 与带类型的语法值 | Context 的 parser 把原子输出解析为资产；资产的表示 ADT 是解析结果的类型 |
 | 词汇表与文法产生式 | 注册：typing 是词类，Input 与 demands 规定它与其他词的连接方式 |
 | 程序 | AST／Workflow |
@@ -289,11 +289,13 @@ gen 分开处理结构共享、同次输出复用与 scope 实例共享。相同
 
 统一使用 EffectSpec 注册，effect typing 有 Pure、Excu、Scoped、Error、Context、Stream、Middleware 七类；Stream 是持续数据源，只由 lifelong 的位置或 lifelong 外的静态运行调用，规则见第 7 章；Middleware 通过独立 Hanging Tree 挂载到具名 AST 分支，规则见 [Middleware](#middleware)。typing 的字段写 handler 名：handler 是不带参数的原子类方法，一个 handler 可以注册到多个 effect。effect 是业务配置，给出类别、绑定、前驱（input）与资产访问（demands）；effect 自身的入口方法名由 gen 内部生成，用户不写也不调用。对外产值的细化解析归 Context，生产链中的纯值变换归 Pure，不另设 Map。
 
+下表的 `a` 是生产方指定的原始元素类型。默认是 `String`，可用 `typing = raw @Int Excu { handler = Just "countText" }` 显式指定，见[原始输入输出](#raw-types)。
+
 | 注册类别 | 绑定的 handler | handler 签名 | gen 生成的内部入口 | SDK 执行责任 |
 | --- | --- | --- | --- | --- |
-| Pure | handler（必填） | m [String]，Layer 只有 Raw、Raises，不含 MonadIO | run名字 | 只在生产链中：用 rawinput 读上层交出的 list，结果只交给下面的 Pure 或 Context；不声明 demands，不作为 AST 末端，见 [Pure](#pure) |
-| Excu | handler | m [String] | run名字 | 交出的 list 只交给挂接的 Context（可经 Pure）；入口装配驱动与前驱并承接失败 |
-| Scoped | open、close | 均为 m [String] | open名字、close名字 | 开启参数按生产身份共享；无当前使用、待用节点及子 scope 保留时回收，close 可选 |
+| Pure | handler（必填） | m [a]，Layer 有 Raw、RawOutputs、Raises，不含 MonadIO | run名字 | 只在生产链中：用 rawinput 读上层交出的 list，结果只交给下面的 Pure 或 Context；不声明 demands，不作为 AST 末端，见 [Pure](#pure) |
+| Excu | handler | m [a] | run名字 | 交出的 list 只交给挂接的 Context（可经 Pure）；入口装配驱动与前驱并承接失败 |
+| Scoped | open、close | 均为 m [a] | open名字、close名字 | 开启参数按生产身份共享；无当前使用、待用节点及子 scope 保留时回收，close 可选 |
 | Error | detect、resolve | 均为 m () | detect名字、resolve名字 | 只处理关联 scope 的失败；沿 ScopeTree 祖先顺序检测，Succ 后调用可选 resolve，保存原始与次生失败 |
 | Context | parser | m 表示类型 | getT；`require = True` 时 readT，`stream = True` 时为 streamT | getT 执行前驱与 parser 并包装发布；读取先用 state，无值时只等别的 parallel 分支发布，不生产；失败保留该来源旧值；持续资产见第 7 章 |
 | Stream | handler | m () | next名字 | 只由 lifelong 的位置或静态运行调用；不作为 AST target |
@@ -330,7 +332,7 @@ Context 以 `asset = Asset @表示类型 "资产名"` 声明资产，parser 必�
 
 消费方 demands 以 requests／requires／streams "资产名" 引用资产，访问方式须对应生产方的声明：requires 需要 `require = True`，streams 需要 `stream = True`；lifelong 外对持续资产与 behavior 的 requests 同步运行来源到结束、取静态历史，lifelong 内的 requests 是订阅（[驱动方式的组合](STREAM_LIFELONG.md#drives)）。挂在句柄下的 Context 与 Pure 不声明 demands。Error 以 handles 声明处理的故障：RaisedBy 写 handler 名，ScopeFaultIn／ContextFaultIn 写 effect 名；关联 scope 沿 Input／requests 推导最近的 Scoped，必须恰好一个。Error 由 Root 的故障协议调用，不作为 Node target，其他 effect 的 Input 不能指向 Error。
 
-注册中的 EffectTyping 保存 handler 绑定，关联 Typing 只保存 SDK 的 EffectKind 类别标签，不把运行时 String 搬入类型级。只有 Context 的 asset 声明业务产物；原子句柄与 Pure 交出的 `[String]`、Stream 的原始输入 String 都不是业务产物。完成边界由 SDK 返回 Succ value 或 Failed failure，不含 Pending。
+注册中的 EffectTyping 保存 handler 绑定，关联 Typing 只保存 SDK 的 EffectKind 类别标签，不把运行时 String 搬入类型级。只有 Context 的 asset 声明业务产物；原子句柄与 Pure 交出的 `[a]`、Stream 的原始输入 `a` 都不是业务产物。完成边界由 SDK 返回 Succ value 或 Failed failure，不含 Pending。
 
 使用 SDK 的 effect-codegen 输出普通 Haskell 源码，保留 Generated 模块供 review，避免 Template Haskell。手写模块用 -Werror=missing-methods 要求实现 handler 方法。只做必要的普通编译，不增加测试或额外检查门槛。
 
@@ -342,11 +344,11 @@ Context 以 `asset = Asset @表示类型 "资产名"` 声明资产，parser 必�
 | --- | --- | --- |
 | `Reads T m` | 绑定它的 effect requires 了表示类型为 T 的资产 | `require @T` |
 | `Reads T m`、`Streams T m` | 绑定的 effect 以 `streams` 读取元素表示类型为 T 的持续资产 | `require @T` 读本条，`stream @T` 读本条及更早的交付 |
-| `Raw m` | 绑定成挂接的 parser 或 Pure | `rawinput :: m [String]` |
+| `Raw m` | 绑定成挂接的 parser 或 Pure | `rawinput :: m [RawIn m]` |
 | `Raises XxxError m` | 总是 | `raise (XxxError "...")` |
 | `Hooks m` | 绑定成 Middleware | `op <- hook` 读取当前操作，按 `Operation` 的构造器匹配方法名和负载 |
-| `Emits m` | Stream | `rawemit text` 同步交付一条，返回后来源继续 |
-| `RawOutputs m` | 返回原子列表的 handler 和 Middleware | `rawoutput fields` |
+| `Emits m` | Stream | `rawemit :: RawOut m -> m ()` 同步交付一条，返回后来源继续 |
+| `RawOutputs m` | 返回原子列表的 handler 和 Middleware | `rawoutput :: [RawOut m] -> m [RawOut m]` |
 | `StreamEnds m` | 绑定成 Stream 的 handler | `streamEnd`：来源没有下一份输入，正常结束 |
 | `EndsStream m` | 以 `streams` 订阅持续资产的 Excu（规则见 [Stream 9.5](STREAM_LIFELONG.md#consumer-end)） | `endStream`：结束本处订阅，按读取方计数停产 |
 | `MonadIO m` | Pure 以外总是 | `liftIO` |
@@ -365,7 +367,7 @@ Layer 不含 Input 的 effect 类、effect 能力标记、细化资产、其他 
 newtype Wrap (effect :: Symbol) (method :: Symbol) value = Wrap { runWrap :: App value }
 ```
 
-handler 方法体原样复制，在 `Wrap "effect 名" "handler 名"` 上实例化；effect 名与方法名只写在标签上，生成代码需要字符串时用 `nameOf` 从标签取出。Reads 与 Raw 按标签生成 instance：`Reads T (Wrap "E" method)` 把读取路由到 E 的 demands 中表示类型为 T 的那份细化资产，普通资产解包 readT，持续资产解包 streamT，只 requires 一个持续资产时经 latestContext 取最新一条；`Raw (Wrap "E" "handler")` 由 E 的直接 Input 回答。其余能力对所有标签只有一份实现，handler 能用哪些仍由它的 Layer 决定：`Raises` 按 Generated/Effects.hs 中错误声明旁的 `HandlerError` 事实（如 `instance SDK.HandlerError WriteFirstLineError Errors where raised (WriteFirstLineError description) = (WriteFirstLineFailure, description)`）取得 Errors 中的分类，以标签上的 effect 名报告；`StreamEnds` 结束标签所在的生产会话，只出现在 Stream handler 的 Layer 中；`EndsStream` 结束本次调用所在的那一处订阅，只出现在持续消费链上 Excu 的 Layer 中。GHC 在编译期按标签选定读取，运行时不按调用者查表。
+handler 方法体原样复制，在 `Wrap "effect 名" "handler 名"` 上实例化；effect 名与方法名只写在标签上，生成代码需要字符串时用 `nameOf` 从标签取出。Reads 与 Raw 按标签生成 instance：`Reads T (Wrap "E" method)` 把读取路由到 E 的 demands 中表示类型为 T 的那份细化资产，普通资产解包 readT，持续资产解包 streamT，只 requires 一个持续资产时经 latestContext 取最新一条；`Raw (Wrap "E" "handler")` 由 E 的直接 Input 回答。`RawIn` 与 `RawOut` 由绑定的生产方决定，handler 能用哪些仍由它的 Layer 决定：`Raises` 按 Generated/Effects.hs 中错误声明旁的 `HandlerError` 事实（如 `instance SDK.HandlerError WriteFirstLineError Errors where raised (WriteFirstLineError description) = (WriteFirstLineFailure, description)`）取得 Errors 中的分类，以标签上的 effect 名报告；`StreamEnds` 结束标签所在的生产会话，只出现在 Stream handler 的 Layer 中；`EndsStream` 结束本次调用所在的那一处订阅，只出现在持续消费链上 Excu 的 Layer 中。GHC 在编译期按标签选定读取，运行时不按调用者查表。
 
 ```haskell
 instance SDK.Reads FileHandle (Wrap "WriteFirstLine" method) where
@@ -471,7 +473,7 @@ hangingTree = hanging [middleware [node "TraceOutput"] [reportBranch]]
   instance Captures hooks 'ContextKind        -- 没有 Middleware 拦截的类别，对任何列表都是空选择
   ```
 
-  每个 effect 的类别是一条事实（`instance KindOf "FileSession" 'ScopedKind`）。Root 对所有标签只有一个实例：按标签的类别取该列表的选择，有选择时 `super` 经 `superWith` 先通知进入，Scoped 的 `superClose` 经 `superClosing`；空选择直接执行 action。显式操作经 `notify` 通知同一份选择，操作名取自标签（`rawoutput value = value <$ notify (`SDK.RawOutput` value)`）；`rawinput` 的类别取被读取的调用，写作 `notifyAt @'StreamKind`。运行时直接使用已选定的 Middleware。
+  每个 effect 的类别是一条事实（`instance KindOf "FileSession" 'ScopedKind`）。Root 对所有标签只有一个实例：按标签的类别取该列表的选择，有选择时 `super` 经 `superWith` 先通知进入，Scoped 的 `superClose` 经 `superClosing`；空选择直接执行 action。显式操作经 `notify` 通知同一份选择，操作名取自标签。`rawoutput` 仅给观察者传递 `map rawText value`，向调用者交还 `value`。`rawinput` 的类别取被读取的调用，写作 `notifyAt @'StreamKind`。运行时直接使用已选定的 Middleware。
 
   `Generated.Handlers` 的入口、包装方法、Middleware 方法和登记表由 `Gen.Names` 统一命名。gen 收集手写模块中可不加限定使用的名字以及业务 `Types` 的导出，先分配入口名，再分配辅助名；遇到重名就追加撇号，直到名字可用。例如业务已导入 `hookTrace` 时，生成入口写作 `hookTrace'`。`Generated.Program` 按同一份名字表引用导出；Prototype 仍以注册时的逻辑名定位入口。
 - **open／close 归谁。** 规则只看挂载位置，不为来源另设：lifelong 的生产步骤位于该 lifelong 路径下（`边界 ++ [-1, 序号, 步骤]`），标注覆盖整个 lifelong 或它的祖先时，生产步骤以该列表登记，它执行的 open 就是 `open… @hooks`；标注只覆盖 lifelong 内的子树时，只有这些节点带上列表。close 由 open 入口在同一列表下带上（`openScope … (Just (closeX @hooks))`），收尾调用同一列表下的 close。同一 handler 复用在不同子树时，只有被标注覆盖的那次挂载被捕获。
@@ -668,9 +670,14 @@ instance ParseFileNameLayer m => ParseFileNameHandler m where
       _ -> raise (ParseFileNameError "Expected exactly one file name")
 ```
 
-**原子输入和输出。** `rawinput :: Raw m => m [String]` 读取直接 Input 交出的列表。`rawoutput :: RawOutputs m => [String] -> m [String]` 将同一列表交还业务代码，每次显式调用为已挂载并匹配的 Middleware 产生一次 `RawOutput`。Context parser 返回资产表示值时仍可用 `pure`。
+<a id="raw-types"></a>
+**原始类型由生产方声明。** Excu、Scoped、Pure 和 Stream 可以在 `typing` 字段写 `raw @T`，未标注时取 `String`。允许的元素类型是 `String`、`Int`、`Integer`、`Double` 和 `Bool`。Scoped 的 open 与 close 共用一个类型。Context 的表示类型由 `Asset` 独立声明，Error、Context、Middleware 不接受 `raw @T`。
 
-**原子输出统一是 list。** Excu 与 Scoped 的 open／close 交出 `[String]`。`rawoutput []` 表示空列表，`rawoutput [x]` 交出一项，多项结果用 `:` 或 `concat` 组合。list 的顺序与拼接允许下游用 `foldMap` 计数、构造集合或合并文本。层次数据可以在元素里编码（例如完整路径），由 parser 还原。Stream 可在一次调用中多次 `rawemit text`，其 parser 每次用 `rawinput` 读到 `[text]`。
+gen 在绑定时把直接上游的元素类型作为下游的 `RawIn m`。生产方的 `RawOut m` 由自己的声明决定，Pure 可以读入一种类型，交出另一种。复用同一 handler 的各次绑定必须推出相同的返回类型与 Layer，包含原始输入和输出的类型等式。GHC 按生成的 Layer 检查方法体。在注册中只写一次元素类型，方法体不需要类型应用。
+
+**交付与复用。** `rawoutput :: RawOutputs m => [RawOut m] -> m [RawOut m]` 交还原列表，长度可为零、一或多。一次方法调用的结果是它最终返回的列表。Stream 每次 `rawemit x` 同步驱动一次 parser。挂接的 parser 或 Pure 用 `rawinput :: Raw m => m [RawIn m]` 读取普通来源的整批数据或 Stream 的单元素列表 `[x]`。同次输出缓存及交付端口以一个类型标签保存整批值，取出时核对该标签，元素保持原类型。Context 已发布的标志与成功交出的空列表分别保存。
+
+每次显式调用仍按挂载触发 Middleware。为保持现有 `Operation` 契约，观察者读到文本字段，字符串原样保留，其他基础值仅在观察时用 `show` 格式化。观察结果不参与业务传递。
 
 **Pure 是对上层输出的 fmap。** Pure 用 `rawinput` 读直接 Input 交出的 list，返回变换后的 list：去重、排序、过滤都是整个 list 上的普通函数，检查不通过时 `raise`。它没有 IO（Layer 不含 `MonadIO`），也不读资产（不声明 demands，Layer 不含 `Reads`）：输入只来自直接上游，和 Context 接收句柄输出一样不走 demands，因此不会出现 demands 的循环依赖。
 
@@ -815,7 +822,7 @@ monitor = lifelong
 <a id="scope"></a>
 ### 4.7 Scope 存续、归属与自动清理
 
-Scoped 的 open 由入口按 Input 装配，close 由 SDK 在实例不可达时调用，handler 不直接调用它们。两种方法均返回 `m [String]`；close 可写 `Nothing`。同一 interpreter 创建一批 ScopeHandler，由全部末端共享；每个 Scoped 注册持有自己的实例集合，每份实例独立保存生命周期、锁及资源绑定。两个 Scoped 注册即使共用 handler，仍是不同的 scope。
+Scoped 的 open 由入口按 Input 装配，close 由 SDK 在实例不可达时调用，handler 不直接调用它们。两种方法均返回 `m [a]`，共用注册的原始元素类型；close 可写 `Nothing`。同一 interpreter 创建一批 ScopeHandler，由全部末端共享；每个 Scoped 注册持有自己的实例集合，每份实例独立保存生命周期、锁及资源绑定。两个 Scoped 注册即使共用 handler，仍是不同的 scope。
 
 实例按开启参数的生产身份共享，按剩余程序的可达性回收。业务不增加 key、位置参数、寿命标签或装配层，也不配置 cleanup policy。完整规则分为下面的[实例身份](#scope-identity)与[回收](#scope-gc)；实现与验证范围记录在 [Next stages](NEXT_STAGES.md#scope-gc)。
 

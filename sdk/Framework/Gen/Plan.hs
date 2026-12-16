@@ -3,13 +3,13 @@
 module Framework.Gen.Plan
   ( EffectDeclaration(..), ErrorPlan(..), ScopePlan(..), Unit(..), Binding(..), Signature(..), AssetDeclaration(..)
   , ValueType(..), Capability(..), EntryOperation(..), ReadRoute(..), ReadView(..)
+  , ReadTarget(..), HandlerShape(..), routeType
   , ReaderPlan(..), SelectorPlan(..), SessionEntry(..), SuperSelection(..)
   , Assembly(..), EntryMount(..), OutputConnection(..), EntryStep(..), RawSource(..)
-  , rawMethod, bindingCalls, bindingSessionRequests, unitTerminals, mountHooks, unitVariants
+  , bindingCalls, bindingSessionRequests, unitTerminals, mountHooks, unitVariants
   , effectPrototypes, protoOf, effectSlot, slotLiteral, allMethods, streamedRoutes, historyEntry, historyEntries
-  , reference, parenthesized, normalizeType, readsAccess ) where
+  , reference, parenthesized, readsAccess ) where
 
-import Data.Char (isSpace, isUpper)
 import Data.List (nub)
 import Framework.Language.Registration hiding (effectKind)
 import Framework.Prototype.Graph (MethodRole)
@@ -23,6 +23,7 @@ data EffectDeclaration = EffectDeclaration
   , declarationAsset :: Maybe Asset
   , declarationBindings :: [(String, String, EntryOperation)]
   , declarationResult :: ValueType
+  , declarationRawType :: RawType
   , declarationErrors :: Maybe [Handles]
   -- Middleware 拦截的类别；其他注册为空。
   , declarationIntercept :: [EffectKind]
@@ -42,7 +43,7 @@ data ScopePlan = ScopePlan
 data ValueType = NativeType String | RefinedType String
   deriving (Eq, Ord, Show, Read)
 
-data Capability = ReadsType ValueType | StreamsType ValueType | HasRaw | WritesRaw | EmitsItem | EndsSource | MasksExceptions | EndsSubscription | ObservesHooks | PureMonad | IOMonad
+data Capability = ReadsType ValueType | StreamsType ValueType | HasRaw RawType | WritesRaw RawType | EmitsItem RawType | EndsSource | MasksExceptions | EndsSubscription | ObservesHooks | PureMonad | IOMonad
   deriving (Eq, Show, Read)
 
 -- 每个入口的解释已经确定；Emit 仅把该操作翻译成现有 runtime 包装，不再查看 typing。
@@ -51,15 +52,30 @@ data EntryOperation
   | MiddlewareOperation
   deriving (Eq, Show, Read)
 
--- 读取结果始终是声明的表示类型。持续来源使用固定交付；是否反复执行由挂载/会话计划决定。
--- 业务可以把记录或统计声明为普通 ADT，编译器不为这类内容另外包装或选驱动。
-data ReadView = ValueView | ContinuousView
+-- 方法体只记录使用的操作与控制结构。此时还没有选定资产来源，rawinput 的含义也取决于绑定。
+data ReadTarget = AssetValue TypeRef | AssetHistory TypeRef | RawInput
+  deriving (Eq, Show)
+
+data HandlerShape
+  = NoReads
+  | ReadFrom ReadTarget
+  | ReadSequence [HandlerShape]
+  | ReadChoice [HandlerShape]
+  | ReadRecover HandlerShape HandlerShape
+  deriving (Eq, Show)
+
+-- 路由决定可读的范围。只有以 streams 订阅持续资产才允许读历史，是否实际保留取决于方法体。
+data ReadView = CurrentOnly | CurrentAndHistory
   deriving (Eq, Show, Read)
 
 data ReadRoute = ReadRoute
-  { routeEffect :: String, routeType :: ValueType, routeContract :: String
+  { routeEffect :: String, routeRepresentation :: TypeRef, routeContract :: String
   , routeProvider :: String, routeReader :: String, routeView :: ReadView
   } deriving (Eq, Show, Read)
+
+-- 读取按 GHC 的类型身份绑定；只有生成契约和实例时才需要类型的 Haskell 写法。
+routeType :: ReadRoute -> ValueType
+routeType = NativeType . reference . routeRepresentation
 
 data ReaderPlan = ReaderPlan
   { readerEffect :: String, readerMethod :: String, readerContract :: String, readerContinuous :: Bool
@@ -91,10 +107,6 @@ data EntryStep method = RequestStep method | InputStep method | AnchorStep metho
 data RawSource method = RawList method | RawStream method
   deriving (Eq, Show, Read)
 
-rawMethod :: RawSource method -> method
-rawMethod (RawList method) = method
-rawMethod (RawStream method) = method
-
 -- 一个静态挂载；NodeId 保留每次 AST 出现的位置，同方法不合并挂载。
 -- terminal 是结构展示的末端/契约，target 是运行入口的诊断标签：
 -- 会话中 terminal 是资产名，target 分别是 Stream 与 parser 的 effect 名。
@@ -125,14 +137,14 @@ data Assembly method = Assembly
 
 -- 一次绑定：handler 在某个 effect 方法中执行。
 -- before 保存有角色的有序步骤（先驱动，后 Input），bindingRaw 保存直接 Input 及其输出形状；
--- routes 把规范化的表示类型映射到 (契约, 读取方法)。结构分析据此把 handler 方法体换成 effect 方法的结构。
+-- routes 给出本绑定可读的资产及读取方法，按表示类型解析 handler 中的读取。
 data Binding = Binding
   { bindingEffect :: String
   , bindingMethod :: String
   , bindingHandler :: String
   , bindingBefore :: [EntryStep String]
   , bindingRaw :: Maybe (RawSource String)
-  , bindingRoutes :: [(String, (String, String))]
+  , bindingRoutes :: [ReadRoute]
   , bindingResult :: ValueType
   , bindingOperation :: EntryOperation
   , bindingCapabilities :: [Capability]
@@ -214,12 +226,8 @@ slotLiteral prefix unit selectedName = "(" ++ prefix ++ "Slot " ++ show (effectS
 allMethods :: Unit -> [String]
 allMethods unit = [method | effect <- effectPrototypes unit, (_, method) <- Prototype.effectMethods effect]
 
--- x:xs 读取的路由：持续资产，且所在 effect 的 Layer 带对应的 Streams 能力。
 streamedRoutes :: Unit -> [ReadRoute]
-streamedRoutes unit =
-  [ route | route <- unitRoutes unit, routeView route == ContinuousView
-  , any (\binding -> bindingEffect binding == routeEffect route && StreamsType (routeType route) `elem` bindingCapabilities binding)
-      (unitBindings unit) ]
+streamedRoutes = filter ((== CurrentAndHistory) . routeView) . unitRoutes
 
 -- 每个被 streams 读取的持续契约一个历史读取入口；名字前缀不与任何 effect 方法前缀相同。
 historyEntry :: String -> String
@@ -269,25 +277,6 @@ parenthesized selected
           | character `elem` "([" = 1 :: Int
           | character `elem` ")]" = -1
           | otherwise = 0
-
--- 表示类型的比较形式：去掉模块限定与括号，String、FilePath 展开为 [Char]（与 Typeable 的写法一致）。
--- 绑定路由与方法形状代换共用同一类型比较；不选择资产。
-normalizeType :: String -> String
-normalizeType = unwords . concatMap expand . filter (`notElem` ["(", ")"]) . tokens
-  where
-    expand token = case unqualified token of
-      "String" -> ["[", "Char", "]"]
-      "FilePath" -> ["[", "Char", "]"]
-      other -> [other]
-    unqualified token = case break (== '.') token of
-      (first : _, '.' : rest) | isUpper first, not (null rest) -> unqualified rest
-      _ -> token
-    tokens [] = []
-    tokens (character : rest)
-      | isSpace character = tokens rest
-      | character `elem` "()[]," = [character] : tokens rest
-      | otherwise = let (word, remaining) = break (\next -> isSpace next || next `elem` "()[],") (character : rest)
-                    in word : tokens remaining
 
 -- requires 与 streams 读取资产；requests 只驱动，不读取。
 readsAccess :: Access -> Bool

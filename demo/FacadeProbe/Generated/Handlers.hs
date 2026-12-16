@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法：按表示类型 require 资产，用 rawinput 读取挂接上游的本次输出，
 -- 用 raise 报告自己的失败；不出现上游 effect、scope、细化资产或 effect 错误。
 {-# LANGUAGE ConstraintKinds #-}
@@ -241,27 +242,84 @@ instance SDK.Streams Level (Wrap "ShowB" method) where
   stream = Wrap (SDK.coerce <$> historyLevelB)
 
 instance SDK.Raw (Wrap "ReportCounter" "countLines") where
+  type RawIn (Wrap "ReportCounter" "countLines") = String
   rawinput = Wrap runReadReport
 
 instance SDK.Raw (Wrap "ReplyCounter" "countLines") where
+  type RawIn (Wrap "ReplyCounter" "countLines") = String
   rawinput = Wrap runReadReply
 
 instance SDK.Raw (Wrap "ReportBlank" "parseBlankReport") where
+  type RawIn (Wrap "ReportBlank" "parseBlankReport") = String
   rawinput = Wrap runInspectReport
 
 instance SDK.Raw (Wrap "ReportFilled" "parseFilledReport") where
+  type RawIn (Wrap "ReportFilled" "parseFilledReport") = String
   rawinput = Wrap runInspectReport
 
 instance SDK.Raw (Wrap "ParserA" "parseLevel") where
+  type RawIn (Wrap "ParserA" "parseLevel") = String
   rawinput = Wrap SDK.emittedInput
 
 instance SDK.Raw (Wrap "ParserB" "parseLevel") where
+  type RawIn (Wrap "ParserB" "parseLevel") = String
   rawinput = Wrap SDK.emittedInput
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "ReportScope" "openTextFile") = String
+instance SDK.RawOutputs (Wrap "ReportScope" "openTextFile")
 
-instance SDK.Emits (Wrap effect method) where
-  rawemit text = Wrap (SDK.emitToParser text)
+type instance SDK.RawOut (Wrap "ReportScope" "closeTextFile") = String
+instance SDK.RawOutputs (Wrap "ReportScope" "closeTextFile")
+
+type instance SDK.RawOut (Wrap "ReplyScope" "openTextFile") = String
+instance SDK.RawOutputs (Wrap "ReplyScope" "openTextFile")
+
+type instance SDK.RawOut (Wrap "ReplyScope" "closeTextFile") = String
+instance SDK.RawOutputs (Wrap "ReplyScope" "closeTextFile")
+
+type instance SDK.RawOut (Wrap "WriteReport" "writeText") = String
+instance SDK.RawOutputs (Wrap "WriteReport" "writeText")
+
+type instance SDK.RawOut (Wrap "WriteReply" "writeText") = String
+instance SDK.RawOutputs (Wrap "WriteReply" "writeText")
+
+type instance SDK.RawOut (Wrap "MarkReply" "markRead") = String
+instance SDK.RawOutputs (Wrap "MarkReply" "markRead")
+
+type instance SDK.RawOut (Wrap "ReadReport" "readText") = String
+instance SDK.RawOutputs (Wrap "ReadReport" "readText")
+
+type instance SDK.RawOut (Wrap "ReadReply" "readText") = String
+instance SDK.RawOutputs (Wrap "ReadReply" "readText")
+
+type instance SDK.RawOut (Wrap "ShowReport" "showCount") = String
+instance SDK.RawOutputs (Wrap "ShowReport" "showCount")
+
+type instance SDK.RawOut (Wrap "ShowReply" "showCount") = String
+instance SDK.RawOutputs (Wrap "ShowReply" "showCount")
+
+type instance SDK.RawOut (Wrap "InspectReport" "inspectFile") = String
+instance SDK.RawOutputs (Wrap "InspectReport" "inspectFile")
+
+type instance SDK.RawOut (Wrap "OnBlank" "describeBlank") = String
+instance SDK.RawOutputs (Wrap "OnBlank" "describeBlank")
+
+type instance SDK.RawOut (Wrap "OnFilled" "describeFilled") = String
+instance SDK.RawOutputs (Wrap "OnFilled" "describeFilled")
+
+type instance SDK.RawOut (Wrap "FeedA" "nextA") = String
+instance SDK.Emits (Wrap "FeedA" "nextA") where
+  rawemit value = Wrap (SDK.emitToParser value)
+
+type instance SDK.RawOut (Wrap "FeedB" "nextB") = String
+instance SDK.Emits (Wrap "FeedB" "nextB") where
+  rawemit value = Wrap (SDK.emitToParser value)
+
+type instance SDK.RawOut (Wrap "ShowA" "showLevel") = String
+instance SDK.RawOutputs (Wrap "ShowA" "showLevel")
+
+type instance SDK.RawOut (Wrap "ShowB" "showLevel") = String
+instance SDK.RawOutputs (Wrap "ShowB" "showLevel")
 
 instance SDK.StreamEnds (Wrap effect method) where
   streamEnd = Wrap SDK.endSource

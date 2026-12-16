@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法：按表示类型 require 资产，用 raise 报告自己的失败。
 -- scope 的开启与关闭由 gen 按注册装配到使用闭包上，handler 中不调用 open／close。
 {-# LANGUAGE ConstraintKinds #-}
@@ -199,7 +200,32 @@ instance SDK.Reads [Char] (Wrap "ReopenFirst" method) where
 instance SDK.Reads FileHandle (Wrap "ReopenFirst" method) where
   require = Wrap (SDK.coerce <$> readOpenedFile)
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "PrepareFiles" "prepareFiles") = String
+instance SDK.RawOutputs (Wrap "PrepareFiles" "prepareFiles")
+
+type instance SDK.RawOut (Wrap "FileSession" "openSelectedFile") = String
+instance SDK.RawOutputs (Wrap "FileSession" "openSelectedFile")
+
+type instance SDK.RawOut (Wrap "FileSession" "closeSelectedFile") = String
+instance SDK.RawOutputs (Wrap "FileSession" "closeSelectedFile")
+
+type instance SDK.RawOut (Wrap "UseFirst" "checkSelection") = String
+instance SDK.RawOutputs (Wrap "UseFirst" "checkSelection")
+
+type instance SDK.RawOut (Wrap "SelectSecond" "selectSecond") = String
+instance SDK.RawOutputs (Wrap "SelectSecond" "selectSecond")
+
+type instance SDK.RawOut (Wrap "UseSecond" "checkSelection") = String
+instance SDK.RawOutputs (Wrap "UseSecond" "checkSelection")
+
+type instance SDK.RawOut (Wrap "SelectFirst" "selectFirst") = String
+instance SDK.RawOutputs (Wrap "SelectFirst" "selectFirst")
+
+type instance SDK.RawOut (Wrap "ReopenFirst" "checkSelection") = String
+instance SDK.RawOutputs (Wrap "ReopenFirst" "checkSelection")
+
+type instance SDK.RawOut (Wrap "CheckJournal" "checkJournal") = String
+instance SDK.RawOutputs (Wrap "CheckJournal" "checkJournal")
 
 runPrepareFiles :: Effects.App [String]
 runPrepareFiles =

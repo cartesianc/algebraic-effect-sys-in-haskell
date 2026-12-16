@@ -22,7 +22,7 @@ generatedPrototype =
             }
         , SDK.EffectSpec
             { SDK.name = "TemperatureFeed"
-            , SDK.typing = SDK.Stream (Just "nextReading")
+            , SDK.typing = SDK.raw @Double (SDK.Stream (Just "nextReading"))
             , SDK.input = "SensorLink"
             , SDK.demands = []
             }
@@ -39,7 +39,7 @@ generatedPrototype =
             }
         , SDK.EffectSpec
             { SDK.name = "HeartbeatClock"
-            , SDK.typing = SDK.Stream (Just "nextBeat")
+            , SDK.typing = SDK.raw @Int (SDK.Stream (Just "nextBeat"))
             , SDK.input = "SensorLink"
             , SDK.demands = []
             }

@@ -11,12 +11,20 @@
 | 阶段 | 已实现的业务写法与检查 | 规范与示例 |
 | --- | --- | --- |
 | <a id="urgent-flow"></a>U1 持续读取 | 注册仍写 `Asset @Line "TextLine"`。消费方声明 `streams "TextLine"` 后，`require @Line` 读本条，`stream @Line` 读本条及更早发布的固定前缀。gen 根据方法体对历史的实际读取标记来源。 | [读取与保留](STREAM_LIFELONG.md#flow) · [LinesDemo](../demo/LinesDemo/Handlers.hs) |
-| <a id="urgent-assets"></a>U4 资产表示 | `Types.hs` 定义由字符串构成的单构造器类型。gen 核对注册使用的定义模块和编译单元；重导出的同一类型有效，其他模块的同名类型不能替代它。 | [固定形式](ASSETS.md#fixed-form) · [FileDemo](../demo/FileDemo/Types.hs) |
+| <a id="urgent-assets"></a>U4 资产表示 | `Types.hs` 定义由基础类型字段构成的单构造器类型，各字段类型可以不同。gen 核对注册使用的定义模块和编译单元；重导出的同一类型有效，其他模块的同名类型不能替代它。 | [固定形式](ASSETS.md#fixed-form) · [FileDemo](../demo/FileDemo/Types.hs) |
 | <a id="urgent-race"></a>U5 同一输出选分支 | `alternative` 按候选顺序让判定 parser 尝试同一次 Excu 输出。若全部拒绝，选择读取检查已有绑定；没有时按 [C1](#closure-1) 等待别的分支发布，否则报缺值。 | [选择与交接](CORE_DESIGN.md#alternative-selection) · [来源证明](EFFECT_GRAPH.md#missing-source) |
 
 **从旧版迁移。** 旧版将多个状态写成一个和类型，再用分支契约投影给候选。现在给同一份原始输出挂多个 Context，每个 parser 构造自己的单构造器资产，候选用 `requires` 写出所需资产。旧的 `SumTypes`、`BranchContract` 和 `projectContext` 已移除。[FileDemo 的完整写法](GUIDE.md#workflow)
 
 **已有验证记录（2026-11-21）。** U4 重新生成了八个命名空间并通过构建。同名 `FileHandle` 来自另一模块时 gen 拒绝，重导出原类型时生成结果相同。FileDemo 的空文件与非空文件分别命中对应候选。选择入口的等待探针覆盖了其他位置稍后发布，以及该位置结束后仍无值两种结果。
+
+**Raw 基础类型传递（2026-12-17）。** 生产方可以在注册中写 `raw @T`，默认 `String`。gen 从直接上游推导 `RawIn`，用生产方自己的声明确定 `RawOut`。同次输出缓存与 Stream 端口按批保留原类型。一条通道的列表元素同型，单构造器资产的字段可以异型。无参 handler 仍用 `rawinput` 读取列表。详见[原始输入输出](CORE_DESIGN.md#raw-types)、[温度与心跳](../demo/StreamDemo/Effects.hs)和[两项整数统计](../demo/LinesDemo/Handlers.hs)。
+
+八个示例命名空间已重新生成，`cabal build all --offline` 通过。LinesDemo 完成并报告 4 行、40 个字符。StreamDemo 在 5 秒内交付 7 个温度读数和 2 次心跳，随后由验证进程停止。其余示例只编译，本次未验证编辑器界面和长时间运行。
+
+工作区 `bench-interp-vs-closure/raw-compare` 的四组基准各用十万条输入，每版预热一次、交错计时八次，72 次的消费数与总和均通过校验。单路数值、16 路、派生输出的耗时中位数分别下降 36.65%、8.23%、16.12%。文本对照下降 1.28%，两版耗时范围重叠。16 路累计分配下降 11.08%，GC 采样最大存活量增加 14.13%。方法、边界和明细见该目录的 `REPORT.md` 与 `results.csv`。
+
+**handler 读取结构（2026-12-15）。** gen 已用 `ReadTarget` 表示当前值、历史和直接输入，按 GHC 的类型身份与每个 effect 的绑定解析读取。方法图、未使用声明检查和历史保留标记共用解析结果。Context 的签名仍由注册生成，方法体提供[读取结构](EFFECT_GRAPH.md#生成方法身份与纯结构副本)。八个示例命名空间重新生成均无文件变化，`cabal build all --offline` 通过。未运行业务示例。
 
 <a id="urgent-history"></a>
 **U2 结束后的完整历史保存：由 history 组合给出（2026-11-24）。** lifelong 之外以 `requests` 启动的 interpreter 托管会话结束后不放掉历史，之后的 `stream @T` 仍读到整段；lifelong 内的 socket 会话仍在来源停止且读取方离开后释放历史前缀，后继用 `requires` 读最后一条。[驱动方式的组合](STREAM_LIFELONG.md#drives) · [会话保留规则](STREAM_LIFELONG.md#retention)

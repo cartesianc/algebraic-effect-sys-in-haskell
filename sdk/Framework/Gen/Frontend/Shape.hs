@@ -8,8 +8,9 @@ import Data.Char (isLower)
 import Data.List (nub, (\\))
 import Data.Maybe (isJust)
 import GHC.Data.FastString (unpackFS)
-import Framework.Gen.Frontend.Source (HandlerSource(..), NameUses, nameAtUse)
-import Framework.Prototype.Graph (CallKind(..), MethodShape(..))
+import Framework.Gen.Frontend.Source (HandlerSource(..), NameUses, TypeUses, nameAtUse, typeAtUse)
+import Framework.Gen.Plan (HandlerShape(..), ReadTarget(..))
+import Framework.Language.Registration (TypeRef)
 import GHC (GhcPs)
 import GHC.Hs
 import GHC.Types.Name.Occurrence (occNameString)
@@ -24,28 +25,29 @@ data Environment = Environment
   , handlerMethods :: [(String, String)]
   , imports :: [ImportDecl GhcPs]
   , resolvedUses :: NameUses
+  , resolvedTypes :: TypeUses
   , hasImplicitPrelude :: Bool
   -- 当前所在的 handler 类，用于诊断。
   , ownerClass :: Maybe String
   }
 
 -- 形状阶段：分析 Handlers.hs 中各 handler 的方法体。RebindableSyntax 下 do 不按标准语义展开，不分析。
-shapeHandlers :: String -> [(String, String)] -> HandlerSource -> Either String [(String, MethodShape String)]
+shapeHandlers :: String -> [(String, String)] -> HandlerSource -> Either String [(String, HandlerShape)]
 shapeHandlers namespace handlers source = do
-  analyzed <- analyzeModule namespace handlers (handlerNames source) (handlerImplicitPrelude source) (handlerModule source)
-  if handlerRebindable source && any ((/= Empty) . snd) analyzed
+  analyzed <- analyzeModule namespace handlers source
+  if handlerRebindable source && any ((/= NoReads) . snd) analyzed
     then Left "Effect structure analysis does not support RebindableSyntax; use standard Haskell in handler bodies"
     else pure analyzed
 
--- 每个 handler 方法体得到一份结构：require @T 记为 @T，stream @T 记为 ~T，rawinput 记为 %raw。
+-- 先记录读取目标与分支结构，组合时再按每次绑定解析为方法调用。
 -- handler 不能调用其他 handler：组合只经注册的 Input、demands 与 AST。
 -- 实现身份：handler 只写作 instance XxxLayer m => XxxHandler m，每个 handler 类恰好一份。生成入口在
 -- gen 的 wrapper 类型上调用方法，GHC 选中的只能是这份泛型实现；具体类型上的实例（例如 XxxHandler IO）
 -- 不会被入口选中，却会让 gen 分析到另一份方法体，因此在生成前拒绝，并给出源码位置。
 analyzeModule
-  :: String -> [(String, String)] -> NameUses -> Bool -> HsModule GhcPs
-  -> Either String [(String, MethodShape String)]
-analyzeModule namespace handlers resolved implicitPrelude parsed = do
+  :: String -> [(String, String)] -> HandlerSource
+  -> Either String [(String, HandlerShape)]
+analyzeModule namespace handlers source = do
   unless (length (nub (map snd handlers)) == length handlers) $
     Left "Structure analysis needs distinct handler names"
   located <- concat <$> mapM instanceShapes (hsmodDecls parsed)
@@ -56,8 +58,9 @@ analyzeModule namespace handlers resolved implicitPrelude parsed = do
       ++ "); write exactly one `instance " ++ layerOf owner ++ " m => " ++ owner ++ " m`")
     [] -> pure (concatMap (snd . snd) located)
   where
+    parsed = handlerModule source
     environment = Environment (namespace ++ ".Generated.Effects") handlers
-      (map unLoc (hsmodImports parsed)) resolved implicitPrelude Nothing
+      (map unLoc (hsmodImports parsed)) (handlerNames source) (handlerTypes source) (handlerImplicitPrelude source) Nothing
     instanceShapes declared@(L _ (InstD _ (ClsInstD _ declaration))) =
       case classIdentifier headType of
         Just identifier
@@ -124,32 +127,35 @@ classIdentifier located = case unLoc located of
 identifierName :: RdrName -> String
 identifierName = occNameString . rdrNameOcc
 
+data MethodReference = RequireRef | StreamRef | RawRef | HandlerRef String
+
 -- GHC 在使用位置确定定义。重导出保留 SDK 定义；局部绑定（包括 RecordWildCards）有自己的 Name。
-methodReference :: Environment -> LocatedN RdrName -> Maybe String
+methodReference :: Environment -> LocatedN RdrName -> Maybe MethodReference
 methodReference environment identifier = do
   resolved <- nameAtUse (resolvedUses environment) identifier
   owner <- moduleNameString . moduleName <$> nameModule_maybe resolved
   let name = occNameString (nameOccName resolved)
   case (owner, name) of
-    ("Framework.Language.Handler", "require") -> Just "@require"
-    ("Framework.Language.Handler", "stream") -> Just "@stream"
-    ("Framework.Language.Handler", "rawinput") -> Just "%raw"
-    _ | owner == contractsModule environment && name `elem` map snd (handlerMethods environment) -> Just ('!' : name)
+    ("Framework.Language.Handler", "require") -> Just RequireRef
+    ("Framework.Language.Handler", "stream") -> Just StreamRef
+    ("Framework.Language.Handler", "rawinput") -> Just RawRef
+    _ | owner == contractsModule environment && name `elem` map snd (handlerMethods environment) -> Just (HandlerRef name)
       | otherwise -> Nothing
 
--- require @T 记为按表示类型的读取，stream @T 记为同一资产的 x:xs 读取；类型原文由 gen 规范化后与绑定的路由比较。
-demandCall :: String -> LHsWcType GhcPs -> Either String (MethodShape String)
-demandCall marker argument = pure (Call kind (marker ++ showSDocUnsafe (ppr (hswc_body argument))))
-  where kind = if marker == "~" then ReadHistory else ReadCurrent
+demandCall :: Environment -> (TypeRef -> ReadTarget) -> LHsWcType GhcPs -> Either String HandlerShape
+demandCall environment target argument =
+  case typeAtUse (resolvedTypes environment) argument of
+    Just representation -> pure (ReadFrom (target representation))
+    Nothing -> Left ("cannot resolve asset representation " ++ showSDocUnsafe (ppr (hswc_body argument)))
 
 -- handler 之间不直接调用：被调用的 handler 不经 effect 入口，Input、驱动和错误位置都会丢失。
-directCall :: Environment -> String -> Either String (MethodShape String)
+directCall :: Environment -> MethodReference -> Either String HandlerShape
 directCall environment reference = case reference of
-  "@require" -> Left "require needs an explicit representation type, e.g. require @PageURL"
-  "@stream" -> Left "stream needs an explicit representation type, e.g. stream @Line"
-  '!' : method -> Left ("handler " ++ maybe "" (++ " ") (ownerClass environment) ++ "calls handler " ++ method
+  RequireRef -> Left "require needs an explicit representation type, e.g. require @PageURL"
+  StreamRef -> Left "stream needs an explicit representation type, e.g. stream @Line"
+  HandlerRef method -> Left ("handler " ++ maybe "" (++ " ") (ownerClass environment) ++ "calls handler " ++ method
     ++ " directly; compose handlers through effect registrations (Input, demands) and the AST")
-  _ -> pure (Call Invoke reference)
+  RawRef -> pure (ReadFrom RawInput)
 
 imported :: Environment -> [String] -> Maybe String -> RdrName -> Bool
 imported environment modules owner identifier = case identifier of
@@ -197,43 +203,43 @@ rejectReferences environment description value =
   when (hasReference environment value) $
     Left (description ++ "; bind the asset with require before using it")
 
-sequenceShape :: [MethodShape String] -> MethodShape String
+sequenceShape :: [HandlerShape] -> HandlerShape
 sequenceShape shapes = case concatMap flatten shapes of
-  [] -> Empty
+  [] -> NoReads
   [shape] -> shape
-  remaining -> Sequence remaining
-  where flatten Empty = []; flatten (Sequence children) = children; flatten shape = [shape]
+  remaining -> ReadSequence remaining
+  where flatten NoReads = []; flatten (ReadSequence children) = children; flatten shape = [shape]
 
-choiceShape :: [MethodShape String] -> MethodShape String
-choiceShape [] = Empty
+choiceShape :: [HandlerShape] -> HandlerShape
+choiceShape [] = NoReads
 choiceShape [shape] = shape
-choiceShape shapes | all (== Empty) shapes = Empty
-choiceShape shapes = Choice shapes
+choiceShape shapes | all (== NoReads) shapes = NoReads
+choiceShape shapes = ReadChoice shapes
 
-shapeMatches :: Environment -> MatchGroup GhcPs (LHsExpr GhcPs) -> Either String (MethodShape String)
+shapeMatches :: Environment -> MatchGroup GhcPs (LHsExpr GhcPs) -> Either String HandlerShape
 shapeMatches environment MG {mg_alts = alternatives} =
   choiceShape <$> mapM (shapeMatch environment . unLoc) (unLoc alternatives)
 
-shapeMatch :: Environment -> Match GhcPs (LHsExpr GhcPs) -> Either String (MethodShape String)
+shapeMatch :: Environment -> Match GhcPs (LHsExpr GhcPs) -> Either String HandlerShape
 shapeMatch environment Match {m_pats = patterns, m_grhss = rhss} = do
   rejectReferences environment "effect reference in a pattern" (unLoc patterns)
   shapeRhss environment rhss
 
-shapeRhss :: Environment -> GRHSs GhcPs (LHsExpr GhcPs) -> Either String (MethodShape String)
+shapeRhss :: Environment -> GRHSs GhcPs (LHsExpr GhcPs) -> Either String HandlerShape
 shapeRhss environment GRHSs {grhssGRHSs = rhss, grhssLocalBinds = bindings} = do
   rejectReferences environment "effect reference in a where binding" bindings
   choiceShape <$> mapM (shapeGuarded environment . unLoc) rhss
 
-shapeGuarded :: Environment -> GRHS GhcPs (LHsExpr GhcPs) -> Either String (MethodShape String)
+shapeGuarded :: Environment -> GRHS GhcPs (LHsExpr GhcPs) -> Either String HandlerShape
 shapeGuarded environment (GRHS _ guards body) = do
   when (hasReference environment guards) $
     Left "effect reference in a guard; bind the Context before the branch"
   shapeExpression environment body
 
-shapeStatements :: Environment -> [ExprLStmt GhcPs] -> Either String (MethodShape String)
+shapeStatements :: Environment -> [ExprLStmt GhcPs] -> Either String HandlerShape
 shapeStatements environment statements = sequenceShape <$> mapM analyze statements
   where
-    analyze :: ExprLStmt GhcPs -> Either String (MethodShape String)
+    analyze :: ExprLStmt GhcPs -> Either String HandlerShape
     analyze statement = case unLoc statement of
       BindStmt _ pattern' body -> do
         rejectReferences environment "effect reference in a binding pattern" pattern'
@@ -242,19 +248,19 @@ shapeStatements environment statements = sequenceShape <$> mapM analyze statemen
       LastStmt _ body _ _ -> shapeExpression environment body
       LetStmt _ bindings -> do
         rejectReferences environment "effect reference in a let binding" bindings
-        pure Empty
-      other -> rejectReferences environment "unsupported effect statement" other >> pure Empty
+        pure NoReads
+      other -> rejectReferences environment "unsupported effect statement" other >> pure NoReads
 
-shapeExpression :: Environment -> LHsExpr GhcPs -> Either String (MethodShape String)
+shapeExpression :: Environment -> LHsExpr GhcPs -> Either String HandlerShape
 shapeExpression environment located
-  | not (hasReference environment located) = pure Empty
+  | not (hasReference environment located) = pure NoReads
   | otherwise = case unLoc located of
       HsVar _ identifier -> maybe unsupported (directCall environment)
         (methodReference environment identifier)
       HsPar _ body -> shapeExpression environment body
       HsAppType _ (L _ (HsVar _ identifier)) argument
-        | Just "@require" <- methodReference environment identifier -> demandCall "@" argument
-        | Just "@stream" <- methodReference environment identifier -> demandCall "~" argument
+        | Just RequireRef <- methodReference environment identifier -> demandCall environment AssetValue argument
+        | Just StreamRef <- methodReference environment identifier -> demandCall environment AssetHistory argument
       HsAppType _ body _ -> shapeExpression environment body
       ExprWithTySig _ body _ -> shapeExpression environment body
       HsPragE _ _ body -> shapeExpression environment body
@@ -321,7 +327,7 @@ known environment expected expression = case unLoc expression of
       | expected `elem` ["<$>", "<$"] = (["Prelude", "Data.Functor"], Just "Functor")
       | otherwise = (["Prelude", "Data.Either", "Data.Maybe"], Nothing)
 
-shapeApplication :: Environment -> LHsExpr GhcPs -> [LHsExpr GhcPs] -> Either String (MethodShape String)
+shapeApplication :: Environment -> LHsExpr GhcPs -> [LHsExpr GhcPs] -> Either String HandlerShape
 shapeApplication environment function arguments = case arguments of
   [left, right] | is ">>" || is "*>" || is "<*" || is "<*>" -> serial [left, right]
   [action, continuation] | is ">>=" -> combine action continuation
@@ -329,10 +335,10 @@ shapeApplication environment function arguments = case arguments of
   [action, recovery] | is "catchError" -> do
     body <- shapeExpression environment action
     handler <- shapeContinuation environment recovery
-    pure (Recover body handler)
+    pure (ReadRecover body handler)
   [condition, action] | is "when" || is "unless" -> do
     rejectReferences environment "effect reference in a condition" condition
-    choiceShape . (Empty :) . pure <$> shapeExpression environment action
+    choiceShape . (NoReads :) . pure <$> shapeExpression environment action
   [value, action] | is "<$>" || is "<$" -> do
     rejectReferences environment "effect reference in a pure mapping function/value" value
     shapeExpression environment action
@@ -356,9 +362,9 @@ shapeApplication environment function arguments = case arguments of
       next <- shapeContinuation environment continuation
       pure (sequenceShape [first, next])
 
-shapeContinuation :: Environment -> LHsExpr GhcPs -> Either String (MethodShape String)
+shapeContinuation :: Environment -> LHsExpr GhcPs -> Either String HandlerShape
 shapeContinuation environment expression
-  | not (hasReference environment expression) = pure Empty
+  | not (hasReference environment expression) = pure NoReads
   | otherwise = case unLoc expression of
       HsLam _ _ matches -> shapeMatches environment matches
       HsPar _ body -> shapeContinuation environment body

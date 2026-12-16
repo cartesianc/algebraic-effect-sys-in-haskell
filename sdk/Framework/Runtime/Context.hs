@@ -11,6 +11,7 @@ module Framework.Runtime.Context
 
 import Framework.Runtime.Protocol
   (ContextStore(..), ContextFault(..), failEffect)
+import Framework.Language.Raw (Primitive(pack), Batch(Published), unpack)
 import Framework.Language.Handler (Failure(..), Flow(..))
 import Control.Monad (forM_, when)
 import Control.Monad.Except (MonadError, catchError)
@@ -73,7 +74,7 @@ callContext selected synchronize select produce = do
     Just value -> pure value
     Nothing -> do
       value <- requestContext selected synchronize (enterContext selected produce)
-      rememberOutput selected []
+      rememberOutput selected Published
       pure value
   recordContextInput selected
   pure value
@@ -88,14 +89,14 @@ unlessPerformed produced action = do
   recalled <- mapM recallOutput produced
   if all (maybe False (const True)) recalled then pure () else () <$ action
 
-runOnce :: ContextStore environment m => Slot -> m [String] -> m [String]
+runOnce :: (ContextStore environment m, Primitive a) => Slot -> m [a] -> m [a]
 runOnce selected body = do
   recalled <- recallOutput selected
   case recalled of
-    Just output -> pure output
+    Just output -> unpack output
     Nothing -> do
       output <- body
-      rememberOutput selected output
+      rememberOutput selected (pack output)
       pure output
 
 -- alternative 的选择读取（option）：执行一次共同的 Excu，按候选的声明顺序把同一份输出交给各自的判定 Context；
@@ -104,7 +105,7 @@ runOnce selected body = do
 -- 都没有而别的分支仍可能发布其中之一时等待，否则按缺值报 ContextNotInitialized。
 chooseCase
   :: (ContextStore environment m, MonadError (Failure cause) m)
-  => String -> (ContextFault -> cause) -> m [String] -> [(Slot, m ())] -> m String
+  => String -> (ContextFault -> cause) -> m [a] -> [(Slot, m ())] -> m String
 chooseCase _ wrap upstream cases = do
   _ <- maybe id enterHandler (fst <$> safeHead cases) upstream
   attempt cases
@@ -164,8 +165,8 @@ readStreamHistory contextName wrap select = do
 
 -- Excu 的生成入口：每次调用都执行。
 atomicHandle
-  :: (ContextStore environment m, MonadError (Failure cause) m)
-  => Slot -> [(Slot, m ())] -> m [String] -> m [String]
+  :: (Primitive a, ContextStore environment m, MonadError (Failure cause) m)
+  => Slot -> [(Slot, m ())] -> m [a] -> m [a]
 atomicHandle anchor branches = atomicScope anchor branches . fmap Just
 
 -- 原子句柄（Excu、Scoped.open）的统一出口，也是输出联立的执行闭包：句柄成功交出 list 后，先记为本次输出，
@@ -175,15 +176,15 @@ atomicHandle anchor branches = atomicScope anchor branches . fmap Just
 -- 外层 Nothing 表示 handler 没有执行（复用的 scope 实例），没有新的输出，也不执行分支。
 -- 失败的句柄不交出输出，原失败照常传播。诊断与收尾期间不执行分支。
 atomicScope
-  :: (ContextStore environment m, MonadError (Failure cause) m)
-  => Slot -> [(Slot, m ())] -> m (Maybe [String]) -> m [String]
+  :: (Primitive a, ContextStore environment m, MonadError (Failure cause) m)
+  => Slot -> [(Slot, m ())] -> m (Maybe [a]) -> m [a]
 atomicScope anchor branches body = do
   consumer <- currentHandler
   outcome <- body
   case outcome of
     Nothing -> pure []
     Just output -> do
-      rememberOutput anchor output
+      rememberOutput anchor (pack output)
       linking <- linkingAllowed
       when linking $
         forM_ [produce | (owner, produce) <- branches, consumer /= Just owner] id

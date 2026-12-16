@@ -3,7 +3,7 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE MonoLocalBinds #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE UndecidableInstances #-}
@@ -65,7 +65,7 @@ newtype LinkedURLError = LinkedURLError String
 instance SDK.HandlerError LinkedURLError Errors where raised (LinkedURLError description) = (LinkedURLFailure, description)
 
 -- handler fetchPage：绑定到 FetchPage、FetchLinkedPage。
-type FetchPageLayer m = (SDK.Reads PageURL m, SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.Raises FetchPageError m, MonadIO m)
+type FetchPageLayer m = (SDK.Reads PageURL m, SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises FetchPageError m, MonadIO m)
 class FetchPageHandler m where
   fetchPage :: m [String]
 
@@ -75,7 +75,7 @@ newtype FetchPageError = FetchPageError String
 instance SDK.HandlerError FetchPageError Errors where raised (FetchPageError description) = (FetchPageFailure, description)
 
 -- handler dropBlankBodies：绑定到 KeepPageBody、KeepLinkedPageBody。
-type DropBlankBodiesLayer m = (SDK.Raw m, SDK.RawOutputs m, SDK.Raises DropBlankBodiesError m, Monad m)
+type DropBlankBodiesLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises DropBlankBodiesError m, Monad m)
 class DropBlankBodiesHandler m where
   dropBlankBodies :: m [String]
 
@@ -85,7 +85,7 @@ newtype DropBlankBodiesError = DropBlankBodiesError String
 instance SDK.HandlerError DropBlankBodiesError Errors where raised (DropBlankBodiesError description) = (DropBlankBodiesFailure, description)
 
 -- handler extractSummary：绑定到 ExtractPage、ExtractLinkedPage。
-type ExtractSummaryLayer m = (SDK.Raw m, SDK.Raises ExtractSummaryError m, MonadIO m)
+type ExtractSummaryLayer m = (SDK.Raw m, SDK.RawIn m ~ String, SDK.Raises ExtractSummaryError m, MonadIO m)
 class ExtractSummaryHandler m where
   extractSummary :: m PageSummary
 
@@ -95,7 +95,7 @@ newtype ExtractSummaryError = ExtractSummaryError String
 instance SDK.HandlerError ExtractSummaryError Errors where raised (ExtractSummaryError description) = (ExtractSummaryFailure, description)
 
 -- handler printSummary：绑定到 PrintPage、PrintLinkedPage。
-type PrintSummaryLayer m = (SDK.Reads PageSummary m, SDK.RawOutputs m, SDK.Raises PrintSummaryError m, MonadIO m)
+type PrintSummaryLayer m = (SDK.Reads PageSummary m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises PrintSummaryError m, MonadIO m)
 class PrintSummaryHandler m where
   printSummary :: m [String]
 
@@ -115,7 +115,7 @@ newtype SessionInfoError = SessionInfoError String
 instance SDK.HandlerError SessionInfoError Errors where raised (SessionInfoError description) = (SessionInfoFailure, description)
 
 -- handler openSession：绑定到 CrawlSession。
-type OpenSessionLayer m = (SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.Raises OpenSessionError m, MonadIO m)
+type OpenSessionLayer m = (SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises OpenSessionError m, MonadIO m)
 class OpenSessionHandler m where
   openSession :: m [String]
 
@@ -125,7 +125,7 @@ newtype OpenSessionError = OpenSessionError String
 instance SDK.HandlerError OpenSessionError Errors where raised (OpenSessionError description) = (OpenSessionFailure, description)
 
 -- handler closeSession：绑定到 CrawlSession。
-type CloseSessionLayer m = (SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.Raises CloseSessionError m, MonadIO m)
+type CloseSessionLayer m = (SDK.Reads SessionInfo m, SDK.RawOutputs m, SDK.RawOut m ~ String, SDK.Raises CloseSessionError m, MonadIO m)
 class CloseSessionHandler m where
   closeSession :: m [String]
 

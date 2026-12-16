@@ -9,16 +9,13 @@ import Data.Data (Data, cast, gmapQ)
 import Data.List (isPrefixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Framework.Gen.Frontend.Ghc (modulePath, sourceDirectory, withSourceTargets)
+import Framework.Gen.Frontend.Ghc (modulePath, representationRef, sourceDirectory, withSourceTargets)
 import Framework.Gen.Workflow (SourceRange(..), SourceSite(..))
 import Framework.Language.AST (WorkflowF(..))
 import qualified Framework.Language.Registration as R
 import Framework.Recursion (Fix(..))
 import GHC
-import GHC.Builtin.Types (mkListTy, stringTy)
-import GHC.Core.TyCon (isTypeSynonymTyCon, synTyConRhs_maybe)
-import GHC.Core.TyCo.Compare (eqType)
-import GHC.Unit.Types (unitString)
+import GHC.Core.Type (mkTyConTy)
 import Data.List (nub)
 import Data.Maybe (catMaybes)
 import GHC.Builtin.Names (dollarIdKey)
@@ -118,7 +115,7 @@ stringLiteral e = case unparen e of
   _ -> Nothing
 
 -- 与 typeRef 求值的结果相同：String（及其同义词）与 [String] 是内建表示，其余是定义模块中的 data／newtype。
--- 解析不了的写法（其他同义词、歧义名字）不给出，调用方改用求值。
+-- 解析不了的写法（例如歧义名字）不给出，调用方改用求值。
 resolveTypes :: String -> [String] -> Ghc [(String, R.TypeRef)]
 resolveTypes namespace spellings = do
   -- 改名后的 Effects 模块给出注册里每个类型名的定义身份；不求值，也不需要解释执行。
@@ -133,18 +130,8 @@ resolveTypes namespace spellings = do
       let local = reverse (takeWhile (/= '.') (reverse spelled))
       things <- catMaybes <$> mapM lookupName [n | n <- written, spelling n == local]
       pure $ case [constructor | ATyCon constructor <- things] of
-        [constructor] -> (,) spelled <$> refOf constructor
+        [constructor] -> (,) spelled <$> representationRef (mkTyConTy constructor)
         _ -> Nothing
-  where
-    refOf constructor
-      | isTypeSynonymTyCon constructor = case synTyConRhs_maybe constructor of
-          Just rhs | rhs `eqType` stringTy -> Just (R.TypeRef "[Char]" Nothing)
-                   | rhs `eqType` mkListTy stringTy -> Just (R.TypeRef "[[Char]]" Nothing)
-          _ -> Nothing
-      | otherwise = case nameModule_maybe (getName constructor) of
-          Just owner -> Just (R.TypeRef (spelling (getName constructor))
-            (Just (unitString (moduleUnit owner), moduleNameString (moduleName owner))))
-          Nothing -> Nothing
 
 -- 源码中写出的全部类型名（HsTyVar）。
 typeNames :: Data a => a -> [Name]

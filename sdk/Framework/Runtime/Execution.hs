@@ -470,12 +470,12 @@ runSource machine run scope source (Handoff given views) = do
         Tracked -> newOrigin graph streamMount
         Untracked -> freshOrigin graph streamMount
       taken <- try $ withStep execution $ \owner retention -> do
-        let deliver text captured = withStep execution $ \parserOwner parserRetention -> do
+        let deliver batch captured = withStep execution $ \parserOwner parserRetention -> do
               when (tracking == Tracked) (inheritScopeUse owner parserOwner)
               resources <- filterM (fmap isJust . readBindingOwner . snd) captured
               let launch = Launch
                     { launchBindings = resources ++ [entry | entry@(name, _) <- given, name `notElem` map fst resources]
-                    , launchViews = views, launchPort = ParserInput text, launchPerformed = []
+                    , launchViews = views, launchPort = ParserInput batch, launchPerformed = []
                     , launchUser = Just parserOwner, launchFrame = runtimeRootFrame graph, launchRetention = parserRetention
                     , launchPlace = at, launchTracking = tracking }
               (outcome, _, _) <- lowerWith graph parserMount launch parser

@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法；SDK 按注册装配上游、会话与读取来源，运行编译 Generated 副本。
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -47,30 +48,32 @@ instance NextReadingLayer m => NextReadingHandler m where
   nextReading = do
     liftIO (threadDelay 700000)
     seconds <- liftIO getMonotonicTime
-    rawemit (printf "%.1f" (21 + 3 * sin (seconds / 3) :: Double))
+    -- 保留传感器一位小数的精度，直接交付数值。
+    let reading = 21 + 3 * sin (seconds / 3)
+    rawemit (fromIntegral (round (reading * 10) :: Int) / 10)
 
 -- parser 挂在 Stream 下：rawinput 是会话本次取得的一份原始读数（单元素 list，不会再读一次），返回一份资产的表示值；
 -- 发布与交付由 SDK 完成。
 instance ParseTemperatureLayer m => ParseTemperatureHandler m where
   parseTemperature = do
-    reading <- concat <$> rawinput
-    case reads reading :: [(Double, String)] of
-      [(value, "")] -> pure (Temperature value)
-      _ -> raise (ParseTemperatureError ("unreadable sensor output: " ++ reading))
+    readings <- rawinput
+    case readings of
+      [value] -> pure (Temperature value)
+      _ -> raise (ParseTemperatureError "expected one sensor reading")
 
 -- 心跳也是 Stream：每两秒交出一次单调时钟的秒数，由挂在它下面的 parser 解析。
 instance NextBeatLayer m => NextBeatHandler m where
   nextBeat = do
     liftIO (threadDelay 2000000)
     seconds <- liftIO getMonotonicTime
-    rawemit (show (round seconds :: Int))
+    rawemit (round seconds)
 
 instance ParseBeatLayer m => ParseBeatHandler m where
   parseBeat = do
-    tick <- concat <$> rawinput
-    case reads tick :: [(Int, String)] of
-      [(_, "")] -> pure (Tick tick)
-      _ -> raise (ParseBeatError ("unreadable clock output: " ++ tick))
+    ticks <- rawinput
+    case ticks of
+      [tick] -> pure (Tick tick)
+      _ -> raise (ParseBeatError "expected one clock reading")
 
 instance AnnounceLayer m => AnnounceHandler m where
   announce = do
@@ -106,7 +109,7 @@ instance ReportHeartbeatLayer m => ReportHeartbeatHandler m where
 
 -- 记录本编译副本实际使用的手写源码；启动前检查，避免执行过期方法体。
 handlerSourceFingerprint :: Maybe String
-handlerSourceFingerprint = Just "d903e88e0ce2aee49ce09bb79ec1972e"
+handlerSourceFingerprint = Just "5551f6e453820808155fcfdcdd4b2b12"
 
 -- 以下由 gen 生成。每个 effect 一个类型标签：handler 在标签下执行，
 -- 读取、rawinput 与错误按标签在编译期解析到这个 effect 的来源，不改写 handler 方法体。
@@ -152,15 +155,38 @@ instance SDK.Streams Tick (Wrap "ReportHeartbeat" method) where
   stream = Wrap (SDK.coerce <$> historyBeat)
 
 instance SDK.Raw (Wrap "TemperatureParser" "parseTemperature") where
+  type RawIn (Wrap "TemperatureParser" "parseTemperature") = Double
   rawinput = Wrap SDK.emittedInput
 
 instance SDK.Raw (Wrap "Heartbeat" "parseBeat") where
+  type RawIn (Wrap "Heartbeat" "parseBeat") = Int
   rawinput = Wrap SDK.emittedInput
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "SensorLink" "connectSensor") = String
+instance SDK.RawOutputs (Wrap "SensorLink" "connectSensor")
 
-instance SDK.Emits (Wrap effect method) where
-  rawemit text = Wrap (SDK.emitToParser text)
+type instance SDK.RawOut (Wrap "SensorLink" "disconnectSensor") = String
+instance SDK.RawOutputs (Wrap "SensorLink" "disconnectSensor")
+
+type instance SDK.RawOut (Wrap "TemperatureFeed" "nextReading") = Double
+instance SDK.Emits (Wrap "TemperatureFeed" "nextReading") where
+  rawemit value = Wrap (SDK.emitToParser value)
+
+type instance SDK.RawOut (Wrap "HeartbeatClock" "nextBeat") = Int
+instance SDK.Emits (Wrap "HeartbeatClock" "nextBeat") where
+  rawemit value = Wrap (SDK.emitToParser value)
+
+type instance SDK.RawOut (Wrap "Announce" "announce") = String
+instance SDK.RawOutputs (Wrap "Announce" "announce")
+
+type instance SDK.RawOut (Wrap "ShowTemperature" "showTemperature") = String
+instance SDK.RawOutputs (Wrap "ShowTemperature" "showTemperature")
+
+type instance SDK.RawOut (Wrap "CheckTrend" "checkTrend") = String
+instance SDK.RawOutputs (Wrap "CheckTrend" "checkTrend")
+
+type instance SDK.RawOut (Wrap "ReportHeartbeat" "reportHeartbeat") = String
+instance SDK.RawOutputs (Wrap "ReportHeartbeat" "reportHeartbeat")
 
 instance SDK.StreamEnds (Wrap effect method) where
   streamEnd = Wrap SDK.endSource

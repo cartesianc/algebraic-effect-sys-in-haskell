@@ -81,7 +81,7 @@ instance PrintLineLayer m => PrintLineHandler m where
 instance CountTextLayer m => CountTextHandler m where
   countText = do
     seen <- stream @Line
-    rawoutput [show (length seen), show (sum [length text | Line text <- toList seen])]
+    rawoutput [length seen, sum [length text | Line text <- toList seen]]
 
 instance ParseTotalLayer m => ParseTotalHandler m where
   parseTotal = do
@@ -93,11 +93,11 @@ instance ParseTotalLayer m => ParseTotalHandler m where
 instance ShowTotalLayer m => ShowTotalHandler m where
   showTotal = do
     Total count size <- require @Total
-    liftIO (putStrLn ("  so far: " ++ count ++ " lines, " ++ size ++ " characters"))
+    liftIO (putStrLn ("  so far: " ++ show count ++ " lines, " ++ show size ++ " characters"))
     rawoutput []
 
 instance ReportLayer m => ReportHandler m where
   report = do
     Total count size <- require @Total
-    liftIO (putStrLn ("The selected total is: " ++ count ++ " lines, " ++ size ++ " characters."))
+    liftIO (putStrLn ("The selected total is: " ++ show count ++ " lines, " ++ show size ++ " characters."))
     rawoutput []

@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法：按表示类型 require 资产，用 raise 报告自己的失败。
 -- 开启参数的刷新与 scope 开启由 gen 按注册装配，运行编译 Generated 副本。
 {-# LANGUAGE ConstraintKinds #-}
@@ -187,7 +188,26 @@ instance SDK.Reads SharedFile (Wrap "WriteThird" method) where
 instance SDK.Reads SharedPaths (Wrap "VerifyReuse" method) where
   require = Wrap (SDK.coerce <$> readFilePaths)
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "PrepareProbe" "prepareProbe") = String
+instance SDK.RawOutputs (Wrap "PrepareProbe" "prepareProbe")
+
+type instance SDK.RawOut (Wrap "SharedFileScope" "openSharedFile") = String
+instance SDK.RawOutputs (Wrap "SharedFileScope" "openSharedFile")
+
+type instance SDK.RawOut (Wrap "SharedFileScope" "closeSharedFile") = String
+instance SDK.RawOutputs (Wrap "SharedFileScope" "closeSharedFile")
+
+type instance SDK.RawOut (Wrap "WriteFirst" "writeFirst") = String
+instance SDK.RawOutputs (Wrap "WriteFirst" "writeFirst")
+
+type instance SDK.RawOut (Wrap "WriteSecond" "writeSecond") = String
+instance SDK.RawOutputs (Wrap "WriteSecond" "writeSecond")
+
+type instance SDK.RawOut (Wrap "WriteThird" "writeThird") = String
+instance SDK.RawOutputs (Wrap "WriteThird" "writeThird")
+
+type instance SDK.RawOut (Wrap "VerifyReuse" "verifyReuse") = String
+instance SDK.RawOutputs (Wrap "VerifyReuse" "verifyReuse")
 
 getFilePaths :: Effects.App Effects.FilePaths
 getFilePaths =

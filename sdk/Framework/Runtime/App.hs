@@ -20,6 +20,7 @@ module Framework.Runtime.App
 import Framework.Runtime.Binding
 import Framework.Runtime.Retention (Retention, keepBindings)
 import Framework.Language.Handler
+import Framework.Language.Raw (Primitive(pack), Batch(Published), unpack)
 import Framework.Runtime.Protocol
 import Framework.Runtime.Scope
 import Framework.Runtime.Graph
@@ -73,7 +74,7 @@ data Environment env cause = Environment
   -- 本次执行所在的 parallel 分支与持续资产的作用范围：发布按它记历史并交给回调，require 缺值时不等自己所在的分支。
   , place :: !Place
   -- 本次调用中已执行的 effect 及其输出（按 effect 编号）；同一 effect 再次到达时直接返回。
-  , performed :: !(IORef (IntMap.IntMap [String]))
+  , performed :: !(IORef (IntMap.IntMap Batch))
   -- 持续资产在本次调用的固定视图：订阅回调的交付或静态读取取得的整段；其他调用之后的发布不改写它。
   , views :: !(IORef [(Slot, View env cause)])
   -- Receive 来源取得同步交付函数，parser 只取得本条原始输入。
@@ -100,23 +101,23 @@ data Launch env cause = Launch
 -- Receive 的两个静态挂载各有一端。交付同步调用独立的 parser activation，并传播它的原失败。
 data StreamPort env cause
   = NoStreamPort
-  | SourcePort (String -> ScopeBindings env cause -> IO (Either (Failure cause) ()))
-  | ParserInput String
+  | SourcePort (Batch -> ScopeBindings env cause -> IO (Either (Failure cause) ()))
+  | ParserInput Batch
 
-emitToParser :: String -> App env cause ()
-emitToParser text = do
+emitToParser :: Primitive a => a -> App env cause ()
+emitToParser value = do
   environment <- AppRun ask
   case streamPort environment of
     SourcePort deliver -> do
       captured <- rawIO (readIORef (bindings environment))
-      rawIO (deliver text captured) >>= either throwError pure
+      rawIO (deliver (pack [value]) captured) >>= either throwError pure
     _ -> rawIO (ioError (userError "rawemit outside its generated Stream source"))
 
-emittedInput :: App env cause [String]
+emittedInput :: Primitive a => App env cause [a]
 emittedInput = do
   port <- AppRun (asks streamPort)
   case port of
-    ParserInput text -> pure [text]
+    ParserInput batch -> unpack batch
     _ -> rawIO (ioError (userError "Stream parser has no emitted input"))
 
 data Opening env cause = Opening
@@ -971,13 +972,13 @@ runAppIn consume graph node values delivered launch initial (AppRun action) = ma
     `finally` endActivation graph (activationId activation)
 
 -- 订阅回调交付的资产预先记为本次已执行：入口里对它的 requests 读这条交付。
-performedBy :: Launch env cause -> IntMap.IntMap [String]
-performedBy launch = IntMap.fromList [(slotNumber delivered, []) | delivered <- launchPerformed launch]
+performedBy :: Launch env cause -> IntMap.IntMap Batch
+performedBy launch = IntMap.fromList [(slotNumber delivered, Published) | delivered <- launchPerformed launch]
 
 -- 一次根调用的初始环境；诊断、收尾与嵌套 request 在它的基础上局部修改。
 callEnvironment :: RuntimeGraph env cause -> IORef (ScopeBindings env cause) -> IORef [(Slot, View env cause)]
                 -> Launch env cause -> env -> ScopeUser env cause -> Execution -> Maybe ActivationId
-                -> IORef (IntMap.IntMap [String]) -> Environment env cause
+                -> IORef (IntMap.IntMap Batch) -> Environment env cause
 callEnvironment graph values delivered launch initial user currentExecution activation performedHere = Environment
   { emptyValues = initial, bindings = values, scopes = runtimeScopes graph
   , caller = Nothing, dependencies = [], contexts = [], openings = [], closings = []

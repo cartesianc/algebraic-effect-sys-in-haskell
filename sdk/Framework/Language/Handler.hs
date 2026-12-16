@@ -1,13 +1,16 @@
 {-# OPTIONS_GHC -fexpose-all-unfoldings -fspecialise-aggressively #-}
 {-# LANGUAGE DeriveTraversable #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE TypeFamilies #-}
 
 -- handler 在源语言中能用的全部能力，以及业务能观察到的完成结果。
 -- 能力类的实例由 gen 按注册生成（Framework.Gen.Emit.Handlers）；执行载体的协议在 Framework.Runtime.Protocol。
 module Framework.Language.Handler
-  ( Reads(..), Streams(..), Flow(..), Raw(..), Emits(..), RawOutputs(..), Raises(..), StreamEnds(..), EndsStream(..), Hooks(..), Operation(..)
+  ( Reads(..), Streams(..), Flow(..), Raw(..), RawOut, Emits(..), RawOutputs(..), Raises(..), StreamEnds(..), EndsStream(..), Hooks(..), Operation(..)
   , Failure(..), Output(..), ErrorReport(..)
   ) where
+
+import Data.Kind (Type)
 
 -- handler 是对 m 泛型的类方法，只能使用 gen 按注册给出的 Layer：
 -- Reads 按表示类型读取资产，来源由 effect 的 demands 在 gen 时解析；
@@ -19,7 +22,7 @@ module Framework.Language.Handler
 class Reads value m where
   require :: m value
 
--- 持续资产按 x:xs 读取：x 是本次交付（或捕获的那一条），xs 是同一会话中更早的交付，最新在前。
+-- 持续资产按 x :> xs 读取：x 是本次交付（或捕获的那一条），xs 是同一会话中更早的交付，最新在前。
 -- 只给以 streams 读取该资产的 effect；require 仍只读本次增量。xs 都已发布，读取不等待、不驱动来源。
 data Flow value = value :> Flow value | Done
   deriving (Eq, Show, Functor, Foldable, Traversable)
@@ -29,15 +32,19 @@ class Streams value m where
   stream :: m (Flow value)
 
 class Raw m where
-  rawinput :: m [String]
+  type RawIn m
+  rawinput :: m [RawIn m]
+
+-- 原子输出和 Stream 共享同一生产方元素类型。
+type family RawOut (m :: Type -> Type) :: Type
 
 -- Stream 的一次交付。返回 () 时本条的 parser 已成功发布，来源方法可以继续交付。
 class Emits m where
-  rawemit :: String -> m ()
+  rawemit :: RawOut m -> m ()
 
 -- 业务显式交出列表时通知 RawOutput；Middleware 自身的输出使用默认实现。
 class Applicative m => RawOutputs m where
-  rawoutput :: [String] -> m [String]
+  rawoutput :: [RawOut m] -> m [RawOut m]
   rawoutput = pure
 
 class Raises failure m where

@@ -1,7 +1,8 @@
 -- 读取源程序（前端）：在声明加载进程中求值 effects 与 ast 并计算到接口检查点 Unit，
--- 解析 Types.hs 的和类型；用本次生成的契约对 Handlers.hs 做无代码类型检查，取得 GHC 解析的名称。
+-- 用本次生成的契约对 Handlers.hs 做无代码类型检查，取得 GHC 解析的名称与显式类型实参。
 module Framework.Gen.Frontend.Source
-  ( HandlerSource(..), NameUses, nameAtUse, loadComposition, loadWorkflowTree, loadHandlers, namespaceDirectory, sourceOffset, parseSourceFile
+  ( HandlerSource(..), NameUses, nameAtUse, TypeUses, typeAtUse
+  , loadComposition, loadWorkflowTree, loadHandlers, namespaceDirectory, sourceOffset, parseSourceFile
   ) where
 
 import Control.Exception (evaluate)
@@ -12,12 +13,13 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Framework.Gen.Plan (Unit)
 import Framework.Gen.Check.TopLevel (checkTopLevel)
-import Framework.Gen.Frontend.Ghc (libraryDirectory, modulePath, sourceDirectory, withSourceTargets)
+import Framework.Gen.Frontend.Ghc (libraryDirectory, modulePath, representationRef, sourceDirectory, withSourceTargets)
 import Framework.Language.AST (WorkflowF)
+import Framework.Language.Registration (TypeRef)
 import Framework.Recursion (Fix)
-import GHC (GhcPs, GhcRn, LoadHowMuch(..), SuccessFlag(..), getModSummary, getModuleInfo, getSessionDynFlags,
+import GHC (GhcPs, GhcRn, GhcTc, Type, LoadHowMuch(..), SuccessFlag(..), getModSummary, getModuleInfo, getSessionDynFlags,
             load, modInfoExports, ms_hspp_opts, ms_mod, parseModule, pm_parsed_source, runGhc, setTargets, tm_internals_,
-            tm_renamed_source, typecheckModule)
+            tm_renamed_source, tm_typechecked_source, typecheckModule)
 import GHC.Fingerprint (fingerprintString)
 import GHC.Data.FastString (mkFastString)
 import GHC.Data.StringBuffer (stringToStringBuffer)
@@ -100,6 +102,7 @@ data HandlerSource = HandlerSource
   { handlerText :: String
   , handlerModule :: HsModule GhcPs
   , handlerNames :: NameUses
+  , handlerTypes :: TypeUses
   , handlerScopeNames :: Set.Set String
   , handlerImplicitPrelude :: Bool
   , handlerRebindable :: Bool
@@ -138,6 +141,7 @@ loadHandlers namespace contracts = do
                 { handlerText = source
                 , handlerModule = unLoc (pm_parsed_source parsed)
                 , handlerNames = Map.fromList (variableUses group)
+                , handlerTypes = Map.fromList (typeApplications (tm_typechecked_source checked))
                 , handlerScopeNames = Set.fromList [occNameString (nameOccName name)
                     | name <- visible ++ maybe [] modInfoExports types]
                 , handlerImplicitPrelude = enabled "ImplicitPrelude"
@@ -160,6 +164,22 @@ variableUses tree
 nameAtUse :: NameUses -> LocatedN RdrName -> Maybe Name
 nameAtUse names identifier = case getLocA identifier of
   RealSrcSpan span _ -> Map.lookup (span, rdrNameOcc (unLoc identifier)) names
+  _ -> Nothing
+
+-- 显式 @T 的类型检查结果与解析树共享 T 的源码范围。这里只提取身份，不保留 GHC 类型。
+type TypeUses = Map.Map RealSrcSpan TypeRef
+
+typeApplications :: Data a => a -> [(RealSrcSpan, TypeRef)]
+typeApplications tree
+  | Just (HsAppType ty body argument) <- (cast tree :: Maybe (HsExpr GhcTc)) =
+      [ (location, ref) | RealSrcSpan location _ <- [getLocA (hswc_body argument)]
+                        , Just ref <- [representationRef ty] ] ++ typeApplications body
+  | Just _ <- (cast tree :: Maybe Type) = []
+  | otherwise = concat (gmapQ typeApplications tree)
+
+typeAtUse :: TypeUses -> LHsWcType GhcPs -> Maybe TypeRef
+typeAtUse types argument = case getLocA (hswc_body argument) of
+  RealSrcSpan location _ -> Map.lookup location types
   _ -> Nothing
 
 namespaceDirectory :: String -> IO FilePath

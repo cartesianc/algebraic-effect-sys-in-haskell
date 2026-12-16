@@ -25,7 +25,7 @@ AST branch 继续规定何时、按何种顺序、选择哪些入口以及是否
 
 | 结构 | 职责 |
 | --- | --- |
-| Stream effect | 第六种 typing；绑定的 handler 通过 `rawemit :: String -> m ()` 逐条提供原始输入，只由 lifelong 的 `Drive` 或 lifelong 外的静态运行调用；来源没有下一份输入时以 `streamEnd` 结束（[9.4](#end)） |
+| Stream effect | 第六种 typing；绑定的 handler 通过 `rawemit :: RawOut m -> m ()` 逐条提供原始输入，只由 lifelong 的 `Drive` 或 lifelong 外的静态运行调用；来源没有下一份输入时以 `streamEnd` 结束（[9.4](#end)） |
 | parser | Context 绑定的 handler：用 `rawinput` 读取 Stream 本次取得的输入或原子句柄本次交出的输出，返回表示类型的值 |
 | Context.stream | `True` 声明持续资产，它的 Input 链被持续驱动（挂在 Stream 下，或链上有 `streams` demand），且须同时 `require = True`；挂在 Stream 下而声明 `False` 的是 behavior（[第 4.1 节](#drives)） |
 | Context.require | `True` 缓存最新值；读取已有绑定或交付视图，不生产；缺值时只等别的 parallel 分支发布，否则报 `ContextNotInitialized`（[Context](CORE_DESIGN.md#context)） |
@@ -89,7 +89,7 @@ Stream handler 每调用一次 `rawemit text`，SDK 就把 `[text]` 同步交给
 
 ### 3.3 消费权限与读取类型
 
-资产表示类型由 Types.hs 与 Context 的声明确定。消费方在 demands 中写资产名，handler 按表示类型写 `require @T` 读取本次增量；以 `streams` 读取持续资产的 handler 还可以写 `stream @T` 读取 x:xs（见下文[按 x:xs 读取](#flow)）：
+资产表示类型由 Types.hs 与 Context 的声明确定。消费方在 demands 中写资产名，handler 按表示类型写 `require @T` 读取本次增量；以 `streams` 读取持续资产的 handler 还可以写 `stream @T` 读取 `x :> xs`（见下文[按 `x :> xs` 读取](#flow)）：
 
 | 注册 | `require @T` | `stream @T` | 驱动关系 |
 | --- | --- | --- | --- |
@@ -104,7 +104,9 @@ Stream handler 每调用一次 `rawemit text`，SDK 就把 `[text]` 同步交给
 `T` 遵循[资产表示类型的固定形式](ASSETS.md#fixed-form)。一次调用捕获一个 Binding，随后发布的新值只对后续捕获可见。
 
 <a id="flow"></a>
-**按 x:xs 读取。** `stream = True` 的 `Asset @Line "TextLine"` 逐条发布 `Line`。注册和 `demands` 仍然使用资产名，以 `streams "TextLine"` 订阅的 handler 同时具有 `SDK.Reads Line m` 与 `SDK.Streams Line m`。后一项提供历史视图：
+**按 `x :> xs` 读取。** `rawinput` 给出普通列表，匹配 `x : xs` 或 `[]`。`stream @T` 给出 `Flow T`，匹配 `x :> xs` 或 `Done`。
+
+`stream = True` 的 `Asset @Line "TextLine"` 逐条发布 `Line`。注册和 `demands` 仍然使用资产名，以 `streams "TextLine"` 订阅的 handler 同时具有 `SDK.Reads Line m` 与 `SDK.Streams Line m`。后一项提供历史视图：
 
 ```haskell
 -- Framework.Language.Handler，经 Framework.SDK 导出
@@ -118,7 +120,7 @@ class Streams value m where
 -- demo/LinesDemo/Handlers.hs（节选）
 countText = do
   seen <- stream @Line                      -- 本次交付 :> 更早的交付
-  rawoutput [show (length seen), show (sum [length text | Line text <- toList seen])]
+  rawoutput [length seen, sum [length text | Line text <- toList seen]]
 ```
 
 - **`x` 是本次，`xs` 是过去。** `x` 与同一调用中 `require @T` 取得的元素相同。`xs` 从新到旧列出这份资产在 `x` 之前已发布的元素，以 `Done` 收尾。`Done` 表示已读到这段历史的起点。来源从未发布就 `streamEnd` 时，订阅方不会收到一次内容为 `Done` 的交付。
@@ -130,9 +132,9 @@ countText = do
 
 ### 3.4 原子输入与源码约束
 
-Stream handler 类型为 `m ()`。每次 `rawemit text` 都同步执行挂接的 Context parser，parser 用 `rawinput` 读到 `[text]`，成功发布并执行完回调后来源方法继续。一次调用可以交付零条、一条或多条。来源正常返回时 `Drive` 再调用一次。前驱和 `requests` 按来源调用执行，详见[来源结束](#end)。
+Stream handler 类型为 `m ()`。每次 `rawemit x` 都同步执行挂接的 Context parser，parser 用 `rawinput` 读到 `[x]`，成功发布并执行完回调后来源方法继续。一次调用可以交付零条、一条或多条。来源正常返回时 `Drive` 再调用一次。前驱和 `requests` 按来源调用执行，详见[来源结束](#end)。
 
-Excu／Scoped 交出的 `[String]` 是原子句柄的输出，不能把空 list 释为 EOF。来源的结束只由 Stream handler 用 `streamEnd` 报告，见 [9.4 节](#end)。
+Excu／Scoped 交出的 `[a]` 是原子句柄的输出，不能把空 list 释为 EOF。来源的结束只由 Stream handler 用 `streamEnd` 报告，见 [9.4 节](#end)。
 
 <a id="bootplan"></a>
 ## 4. 生产方式（BootPlan）
@@ -248,7 +250,7 @@ instance WatchLayer m => WatchHandler m where
     -- demo/LinesDemo/Effects.hs（节选）
     EffectSpec
       { name = "TextCounter"
-      , typing = Excu { handler = Just "countText" }
+      , typing = raw @Int Excu { handler = Just "countText" }
       , input = "Root"
       , demands = [streams "TextLine"]
       }
@@ -275,7 +277,7 @@ instance WatchLayer m => WatchHandler m where
     instance CountTextLayer m => CountTextHandler m where
       countText = do
         seen <- stream @Line
-        rawoutput [show (length seen), show (sum [length text | Line text <- toList seen])]
+        rawoutput [length seen, sum [length text | Line text <- toList seen]]
 
     instance ParseTotalLayer m => ParseTotalHandler m where
       parseTotal = do
@@ -477,7 +479,7 @@ lifelong 外首次请求静态来源时，运行方从登记来源起就负责�
 
 **保证范围（2026-11-18 修订）：** 保留实际执行、持续待用和已有 Binding ownership 能定位的资源；注册指定的资源 Context 在认领前也保持同一归属单元。Context／Pure 把本次原子输出解析或变换成普通业务数据，不因此让新 ADT 继承生产方法用过的全部资源。资产、注册、handler 与 workflow 写法不变；保活不让链外资源读取变得合法；普通共享供值遵循独立的 Context 协议。
 
-**资产契约的边界。** 原子操作交出 `[String]`，Stream 每次交出一个 `String`，Pure 可以变换原始字段，Context 将其解析成业务资产。`Types.hs` 的字段遵循[资产固定形式](ASSETS.md#fixed-form)。已声明资源的寿命由 SDK 跟踪其 Binding 的 ownership，历史中可读取的字符串描述本身不会延长资源的寿命。
+**资产契约的边界。** 原子操作交出 `[a]`，Stream 每次交出一个 `a`，元素类型遵守[原始输入输出协议](CORE_DESIGN.md#raw-types)，Pure 可以变换原始字段，Context 将其解析成业务资产。`Types.hs` 的字段遵循[资产固定形式](ASSETS.md#fixed-form)。已声明资源的寿命由 SDK 跟踪其 Binding 的 ownership，历史中可读取的字符串描述本身不会延长资源的寿命。
 
 | 持有者 | 保留到什么时候 |
 | --- | --- |

@@ -12,13 +12,14 @@
 -- 源语言的注册声明：用户在 Effects.hs 中写下的 ADT 与 demand 组合子，不执行 handler。
 -- 名字推导、资产来源与访问规则属于编译器：Framework.Gen.Names、Framework.Gen.Composition。
 module Framework.Language.Registration
-  ( EffectTyping(..), EffectKind(..), effectKind, allEffects
+  ( EffectTyping(..), EffectKind(..), effectKind, allEffects, raw, RawType(..), rawName
   , Asset(.., Asset), contractOf, contextAsset
   , Handles(..), TypeRef(..), typeRef, contractName
   , EffectSpec(..), Demand(..), Access(..), requests, requires, streams
   ) where
 
 import Framework.Language.Handler (Output)
+import Framework.Language.Raw (Primitive(rawType), RawType(..), rawName)
 import Control.DeepSeq (NFData)
 import GHC.Generics (Generic)
 import Data.Proxy (Proxy(..))
@@ -27,10 +28,10 @@ import Data.Typeable (Typeable, splitTyConApp, typeRep, typeRepTyCon, tyConModul
 -- 每个字段写 handler 名：handler 是不带参数的类方法，可以被多个注册复用。
 -- effect 自己的方法由 gen 按 effect 名或资产名生成，只在生成区使用。
 data EffectTyping
-  -- 生产链中的纯值变换：用 rawinput 读上层（Excu、Scoped 或 Pure）交出的 [String]，变换后交给下面的 Pure 或 Context；
+  -- 生产链中的纯值变换：用 rawinput 读上层（Excu、Scoped 或 Pure）交出的原始列表，变换后交给下面的 Pure 或 Context；
   -- 不声明 demands，不作为 AST 末端，必须绑定 handler。
   = Pure { handler :: Maybe String }
-  -- 原子句柄：Excu 与 Scoped 的 open／close 交出 [String]，只交给挂在它下面（可经 Pure）的 Context 解析。
+  -- 原子句柄：Excu 与 Scoped 的 open／close 交出原始列表，只交给挂在它下面（可经 Pure）的 Context 解析。
   | Excu { handler :: Maybe String }
   | Scoped { open :: Maybe String, close :: Maybe String }
   -- handles 按错误类型匹配；作用的 scope 由 Input 链上最近的 Scoped 推导，不手写连接。
@@ -39,13 +40,18 @@ data EffectTyping
   -- stream = True 表示持续发布；Input 链由 Stream 或 streams demand 持续驱动时必须为 True，且要求 require = True。
   -- gen 按资产名生成 getT（驱动 parser）、readT 或 streamT（读取缓存）。
   | Context { asset :: Asset, parser :: Maybe String, require :: Bool, stream :: Bool }
-  -- 持续生产节点。handler 每次调用取得一份原始输入（String），SDK 负责反复调用；
+  -- 持续生产节点。handler 每次调用可逐条交付原始输入，SDK 负责反复调用；
   -- 不作为 AST 末端，只经挂在它下面的 Context 解析后进入资产。
   | Stream { handler :: Maybe String }
   -- 驱动方式特殊的 Excu：没有 Input 前驱（input 写保留名 "None"），也不声明 demands；由 AST 的 middleware 标注挂载。
   -- 标注范围内，intercept 类别的 effect 在 Root 级调用点（交出值、rawinput、raise）同步执行它，handler 用 hooked* 拆出捕获。
   | Middleware { handler :: Maybe String, intercept :: [EffectKind] }
+  | WithRaw RawType EffectTyping
   deriving (Eq, Show, Read, Generic, NFData)
+
+-- 生产端只指定一次元素类型，原有未标注的注册交付 String。
+raw :: forall a. Primitive a => EffectTyping -> EffectTyping
+raw = WithRaw (rawType (Proxy @a))
 
 -- 细化资产（refinement asset）：表示类型来自 Types.hs 或 Prelude，资产名给它一个独立的名义类型，
 -- 生成器产出 newtype 资产名 = 资产名 表示类型，例如 newtype StartURL = StartURL PageURL。
@@ -91,6 +97,7 @@ allEffects :: [EffectKind]
 allEffects = [ExcuKind, ScopedKind, PureKind, StreamKind]
 
 effectKind :: EffectTyping -> EffectKind
+effectKind (WithRaw _ target) = effectKind target
 effectKind (Pure _) = PureKind
 effectKind (Excu _) = ExcuKind
 effectKind (Scoped _ _) = ScopedKind

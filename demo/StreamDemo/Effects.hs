@@ -3,13 +3,13 @@
 
 module StreamDemo.Effects (effects) where
 
-import Framework.SDK (EffectSpec(..), EffectTyping(..), Asset(..), streams)
+import Framework.SDK (EffectSpec(..), EffectTyping(..), Asset(..), raw, streams)
 import StreamDemo.Types
 
--- Stream：每次取得一份原始输入（String），本身不是 AST 末端；挂在它下面的 Context 是它的 parser。
+-- Stream 逐条交付基础值，温度为 Double，心跳为 Int。对应的 Context 负责解析并发布资产。
 -- stream = True 声明持续资产；生产连接与订阅驱动由 gen 根据组合确定。
 -- 消费方写 streams "资产名"，handler 用 require @表示类型读取本次交付，
--- 用 stream @表示类型读取 x:xs（本次交付及同一会话中更早的交付）；编号、窗口都由它算出，不另设业务累计。
+-- 用 stream @表示类型读取 x :> xs（本次交付及同一会话中更早的交付）；编号、窗口都由它算出，不另设业务累计。
 effects :: [EffectSpec]
 effects =
   [ EffectSpec
@@ -20,7 +20,7 @@ effects =
       }
   , EffectSpec
       { name = "TemperatureFeed"
-      , typing = Stream { handler = Just "nextReading" }
+      , typing = raw @Double Stream { handler = Just "nextReading" }
       , input = "SensorLink"
       , demands = []
       }
@@ -32,7 +32,7 @@ effects =
       }
   , EffectSpec
       { name = "HeartbeatClock"
-      , typing = Stream { handler = Just "nextBeat" }
+      , typing = raw @Int Stream { handler = Just "nextBeat" }
       , input = "SensorLink"
       , demands = []
       }

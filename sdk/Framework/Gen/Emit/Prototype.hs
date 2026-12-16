@@ -126,6 +126,8 @@ renderSpec specification = record "EffectSpec"
   ]
 
 renderTyping :: R.EffectTyping -> String
+renderTyping (R.WithRaw element target) =
+  "SDK.raw @" ++ R.rawName element ++ " " ++ group (renderTyping target)
 renderTyping (R.Pure method) = constructor "Pure" [showArg method]
 renderTyping (R.Excu method) = constructor "Excu" [showArg method]
 renderTyping (R.Scoped opening closing) = constructor "Scoped" [showArg opening, showArg closing]

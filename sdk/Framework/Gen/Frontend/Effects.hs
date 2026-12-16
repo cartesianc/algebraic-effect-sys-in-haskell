@@ -114,6 +114,12 @@ specFromJson types row = do
   R.EffectSpec name' typing' input' <$> mapM demandOf demands'
   where
     typingOf value = do
+      target <- roleOf value
+      case field "raw" value of
+        Nothing -> Just target
+        Just (JSString spelling) -> (\element -> R.WithRaw element target) <$> rawElement spelling
+        _ -> Nothing
+    roleOf value = do
       JSString tag <- field "kind" value
       case tag of
         "Pure" -> R.Pure <$> optional "handler" value
@@ -254,7 +260,16 @@ registration = record "EffectSpec"
   [("name", literal), ("typing", typing), ("input", literal),
    ("demands", array (namedApplication "access" "contract" ["requests","requires","streams"]))]
 
+rawElement :: String -> Maybe R.RawType
+rawElement spelling = lookup spelling [(R.rawName element, element) | element <- [minBound .. maxBound]]
+
 typing :: Decoder
+typing e@(L _ (HsApp _ (L _ (HsAppType _ f ty)) arg)) | var f == "raw" = do
+  let spelling = display (hswc_body ty)
+  element <- maybe (bad e "Expected String, Int, Integer, Double or Bool after raw @") Right (rawElement spelling)
+  case typing arg of
+    Right (JSObject fields) | Nothing <- lookup "raw" fields -> pure (JSObject (("raw", JSString (R.rawName element)) : fields))
+    _ -> bad e "Expected an effect record after raw @T"
 typing e@(L _ RecordCon {rcon_con = n}) = case display (unLoc n) of
   tag | tag `elem` ["Pure","Excu","Stream"] -> record tag [("handler",method)] e
   "Scoped" -> record "Scoped" [("open",method),("close",method)] e
@@ -281,6 +296,9 @@ semantic namespace (R.EffectSpec n t i ds) = JSObject (("effect", effect) : iden
     typeName ref = R.contractName ref
     obj k fields = JSObject (("kind", JSString k) : fields)
     opt = maybe JSNull JSString
+    kind (R.WithRaw element target) = case kind target of
+      JSObject fields -> JSObject (("raw", JSString (R.rawName element)) : fields)
+      other -> other
     kind (R.Pure h) = obj "Pure" [("handler", opt h)]
     kind (R.Excu h) = obj "Excu" [("handler", opt h)]
     kind (R.Stream h) = obj "Stream" [("handler", opt h)]

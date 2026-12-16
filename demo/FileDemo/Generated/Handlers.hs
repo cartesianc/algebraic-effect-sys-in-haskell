@@ -5,6 +5,7 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 -- handler 是不带参数的类方法：按表示类型 require 资产，用 raise 报告自己的失败。
 -- 上游、scope 和资产名都不出现在这里；gen 按注册装配，运行编译 Generated 副本。
 {-# LANGUAGE ConstraintKinds #-}
@@ -191,18 +192,41 @@ instance SDK.Reads FileHandle (Wrap "AppendLine" method) where
   require = Wrap (SDK.coerce <$> readOpenedFile)
 
 instance SDK.Raw (Wrap "ValidateFileName" "validateFileName") where
+  type RawIn (Wrap "ValidateFileName" "validateFileName") = String
   rawinput = Wrap runLocateFile
 
 instance SDK.Raw (Wrap "FileLocation" "parseFileName") where
+  type RawIn (Wrap "FileLocation" "parseFileName") = String
   rawinput = Wrap runValidateFileName
 
 instance SDK.Raw (Wrap "BlankText" "parseBlankText") where
+  type RawIn (Wrap "BlankText" "parseBlankText") = String
   rawinput = Wrap runReadFile
 
 instance SDK.Raw (Wrap "FilledText" "parseWrittenText") where
+  type RawIn (Wrap "FilledText" "parseWrittenText") = String
   rawinput = Wrap runReadFile
 
-instance SDK.RawOutputs (Wrap effect method)
+type instance SDK.RawOut (Wrap "LocateFile" "locateFile") = String
+instance SDK.RawOutputs (Wrap "LocateFile" "locateFile")
+
+type instance SDK.RawOut (Wrap "ValidateFileName" "validateFileName") = String
+instance SDK.RawOutputs (Wrap "ValidateFileName" "validateFileName")
+
+type instance SDK.RawOut (Wrap "FileSession" "openSession") = String
+instance SDK.RawOutputs (Wrap "FileSession" "openSession")
+
+type instance SDK.RawOut (Wrap "FileSession" "closeSession") = String
+instance SDK.RawOutputs (Wrap "FileSession" "closeSession")
+
+type instance SDK.RawOut (Wrap "ReadFile" "readFileContent") = String
+instance SDK.RawOutputs (Wrap "ReadFile" "readFileContent")
+
+type instance SDK.RawOut (Wrap "WriteFirstLine" "writeFirstLine") = String
+instance SDK.RawOutputs (Wrap "WriteFirstLine" "writeFirstLine")
+
+type instance SDK.RawOut (Wrap "AppendLine" "appendLine") = String
+instance SDK.RawOutputs (Wrap "AppendLine" "appendLine")
 
 runLocateFile :: Effects.App [String]
 runLocateFile =
